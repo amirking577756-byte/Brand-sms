@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">Brand SMS Support</string>
+    <string name="support_team_subtitle">Support team</string>
+    <string name="typing_subtitle">typing…</string>
+    <string name="connecting_banner">Connecting…</string>
+    <string name="chat_closed_banner">This chat was closed. Send a message to reopen it.</string>
+    <string name="empty_chat_welcome">Hello! 👋 How can we help you today?</string>
+    <string name="notification_channel_id">support_messages</string>
+    <string name="notification_channel_name">Support Messages</string>
+    <string name="notification_channel_description">Notifications for new replies from Brand SMS Support</string>
+    <string name="cd_support_avatar">Brand SMS Support avatar</string>
+    <string name="cd_more_options">More options</string>
+    <string name="cd_attach_file">Attach photo</string>
+    <string name="cd_send_message">Send message</string>
+    <string name="cd_scroll_to_bottom">Scroll to bottom</string>
+    <string name="cd_download_image">Save image</string>
+    <string name="cd_close_viewer">Close viewer</string>
+    <string name="cd_toggle_password">Toggle password visibility</string>
+    <string name="cd_retry_message">Retry sending message</string>
+</resources>

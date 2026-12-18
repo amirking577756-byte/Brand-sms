@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle drop shadow under bubble -->
+    <path
+        android:fillColor="#24000000"
+        android:pathData="M34,33 C30.5,33 28,35.5 28,39 L28,67 C28,70.5 30.5,73 34,73 L39,73 L35,83 L49,73 L74,73 C77.5,73 80,70.5 80,67 L80,39 C80,35.5 77.5,33 74,33 Z" />
+
+    <!-- White chat bubble centered in 66dp safe zone -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M34,31 C30.5,31 28,33.5 28,37 L28,65 C28,68.5 30.5,71 34,71 L39,71 L35,81 L49,71 L74,71 C77.5,71 80,68.5 80,65 L80,37 C80,33.5 77.5,31 74,31 Z" />
+
+    <!-- Bold violet "S" inside the bubble -->
+    <path
+        android:fillColor="#FF5B3DF5"
+        android:pathData="M54.3,62.5 C48.4,62.5 44.3,59.7 43.9,55.4 L49.1,54.8 C49.4,57.0 51.3,58.2 54.4,58.2 C57.2,58.2 58.9,57.0 58.9,55.3 C58.9,53.7 57.6,52.8 54.8,52.2 L52.0,51.6 C46.8,50.5 44.6,48.1 44.6,44.5 C44.6,40.2 48.4,37.4 53.9,37.4 C59.4,37.4 63.1,40.0 63.5,44.1 L58.4,44.7 C58.1,42.7 56.4,41.6 53.8,41.6 C51.2,41.6 49.7,42.7 49.7,44.3 C49.7,45.8 50.9,46.6 53.6,47.2 L56.4,47.8 C61.8,48.9 64.1,51.2 64.1,55.0 C64.1,59.6 60.2,62.5 54.3,62.5 Z" />
+</vector>
