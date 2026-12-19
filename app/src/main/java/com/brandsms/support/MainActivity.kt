@@ -196,9 +196,26 @@ class AppVm:ViewModel(){
 
 @Composable fun BrandApp(vm:AppVm=viewModel()) { val c=LocalContext.current; LaunchedEffect(Unit){vm.attachContext(c);vm.restore(c)}; MaterialTheme(colorScheme=lightColorScheme(primary=Blue,secondary=Mint,background=Bg,surface=Color.White)){Surface(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),color=Bg){when{vm.session==null->Login(vm,c);vm.session!!.role=="admin"->AdminHome(vm,c);else->UserChat(vm,c)}}}}
 
-@Composable private fun Login(vm:AppVm,c:Context){var u by remember{mutableStateOf("")};var p by remember{mutableStateOf("")};Column(Modifier.fillMaxSize().padding(28.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){Box(Modifier.size(82.dp).clip(RoundedCornerShape(25.dp)).background(Blue),contentAlignment=Alignment.Center){Icon(Icons.Default.SupportAgent,null,tint=Color.White,modifier=Modifier.size(46.dp))};Spacer(Modifier.height(18.dp));Text("Brand SMS Support",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,color=Navy);Text("Secure support workspace",color=Color(0xFF6B7890));Spacer(Modifier.height(28.dp));OutlinedTextField(u,{u=it},label={Text("Username")},singleLine=true,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(15.dp));Spacer(Modifier.height(10.dp));OutlinedTextField(p,{p=it},label={Text("Password")},visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(15.dp));vm.error?.let{Text(it,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(8.dp))};Spacer(Modifier.height(16.dp));Button({vm.login(c,u,p)},enabled=u.isNotBlank()&&p.isNotBlank()&&!vm.busy,modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(15.dp)){Text("Sign in",fontWeight=FontWeight.Bold)};Spacer(Modifier.height(10.dp));Text("Accounts are issued by your administrator",style=MaterialTheme.typography.labelSmall,color=Color(0xFF6B7890))}}
-
-@Composable private fun Header(title:String,subtitle:String,onLogout:()->Unit){Row(Modifier.fillMaxWidth().background(Color.White).padding(16.dp),verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(44.dp).clip(CircleShape).background(Blue),contentAlignment=Alignment.Center){Icon(Icons.Default.SupportAgent,null,tint=Color.White)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text(title,fontWeight=FontWeight.Bold,color=Navy);Text(subtitle,style=MaterialTheme.typography.bodySmall,color=Color(0xFF6B7890))};IconButton(onLogout){Icon(Icons.Default.Logout,"Logout",tint=Color(0xFF63728A))}}}
+@Composable private fun Login(vm:AppVm,c:Context){
+    var u by remember{mutableStateOf("")}; var p by remember{mutableStateOf("")}
+    Column(Modifier.fillMaxSize().padding(28.dp).imePadding(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+        Box(Modifier.size(92.dp).clip(RoundedCornerShape(28.dp)).background(Blue),contentAlignment=Alignment.Center){
+            Surface(Modifier.size(62.dp),shape=CircleShape,color=Color.White.copy(alpha=.16f)){Box(contentAlignment=Alignment.Center){Icon(Icons.Default.VerifiedUser,null,tint=Color.White,modifier=Modifier.size(38.dp))}}
+        }
+        Spacer(Modifier.height(18.dp)); Text("BRAND SMS",style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold,color=Blue)
+        Text("Support workspace",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,color=Navy)
+        Text("Fast, secure customer conversations",color=Color(0xFF6B7890)); Spacer(Modifier.height(24.dp))
+        Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp),colors=CardDefaults.cardColors(containerColor=Color.White),elevation=CardDefaults.cardElevation(2.dp)){
+            Column(Modifier.padding(18.dp)){                OutlinedTextField(u,{u=it},label={Text("Username")},leadingIcon={Icon(Icons.Default.Person,"",tint=Blue)},singleLine=true,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(15.dp))
+                Spacer(Modifier.height(10.dp)); OutlinedTextField(p,{p=it},label={Text("Password")},leadingIcon={Icon(Icons.Default.Lock,"",tint=Blue)},visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(15.dp))
+                vm.error?.let{Text(it,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(top=8.dp))}; Spacer(Modifier.height(14.dp))
+                Button({vm.login(c,u,p)},enabled=u.isNotBlank()&&p.isNotBlank()&&!vm.busy,modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(15.dp)){Icon(Icons.Default.Login,null);Spacer(Modifier.width(8.dp));Text("Sign in",fontWeight=FontWeight.Bold)}
+            }
+        }
+        Spacer(Modifier.height(12.dp)); Text("Accounts are issued by your administrator",style=MaterialTheme.typography.labelSmall,color=Color(0xFF6B7890))
+    }
+}
+@Composable private fun Header(title:String,subtitle:String,onLogout:()->Unit){Row(Modifier.fillMaxWidth().background(Color.White).padding(16.dp),verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(Blue),contentAlignment=Alignment.Center){Icon(Icons.Default.SupportAgent,null,tint=Color.White,modifier=Modifier.size(28.dp))};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text(title,fontWeight=FontWeight.Bold,color=Navy);Text(subtitle,style=MaterialTheme.typography.bodySmall,color=Color(0xFF6B7890))};IconButton(onLogout){Icon(Icons.Default.Logout,"Logout",tint=Color(0xFF63728A))}}}
 
 @Composable private fun UserChat(vm:AppVm,c:Context){
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){it?.let{vm.sendFile(c,it)}}
@@ -245,11 +262,14 @@ private fun UserManager(vm: AppVm) {
     var pass by remember { mutableStateOf("") }
     var resetId by remember { mutableStateOf<Int?>(null) }
     var resetPass by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
+    val filteredUsers = vm.users.filter { query.isBlank() || it.name.contains(query, true) || it.username.contains(query, true) }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("App users", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Navy)
         Text("Create accounts and reset passwords securely", color = Color(0xFF6B7890))
+        OutlinedTextField(query,{query=it},singleLine=true,leadingIcon={Icon(Icons.Default.Search,"Search users",tint=Blue)},placeholder={Text("Search by name or username")},modifier=Modifier.fillMaxWidth().padding(top=12.dp),shape=RoundedCornerShape(15.dp))
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 12.dp)) {
-            items(vm.users) { u ->
+            items(filteredUsers, key = { it.id }) { u ->
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Column(Modifier.padding(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -280,7 +300,7 @@ private fun ChatLayout(vm: AppVm, c: Context, title: String, subtitle: String, o
     val list = rememberLazyListState()
     var selected by remember { mutableStateOf<Msg?>(null) }
     var selectedImage by remember { mutableStateOf<Msg?>(null) }
-    LaunchedEffect(vm.messages.size) { if (vm.messages.isNotEmpty()) list.animateScrollToItem(vm.messages.lastIndex) }
+    LaunchedEffect(vm.messages.lastOrNull()?.id) { if (vm.messages.isNotEmpty()) { kotlinx.coroutines.yield(); list.animateScrollToItem(vm.messages.lastIndex) } }
     Column(modifier = Modifier.fillMaxSize().background(Bg)) {
         Row(Modifier.fillMaxWidth().background(Color.White).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(if (vm.session?.role == "admin") Icons.Default.ArrowBack else Icons.Default.SupportAgent, "Back", tint = Blue) }
@@ -293,7 +313,7 @@ private fun ChatLayout(vm: AppVm, c: Context, title: String, subtitle: String, o
         LazyColumn(
             modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
             state = list,
-            contentPadding = PaddingValues(vertical = 15.dp),
+            contentPadding = PaddingValues(top = 15.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             items(vm.messages, key = { it.id }) { m ->
@@ -344,7 +364,7 @@ private fun ChatLayout(vm: AppVm, c: Context, title: String, subtitle: String, o
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().background(Color.White).padding(10.dp), verticalAlignment = Alignment.Bottom) {
+        Row(Modifier.fillMaxWidth().background(Color.White).imePadding().padding(10.dp), verticalAlignment = Alignment.Bottom) {
             IconButton(onClick = onAttach) { Icon(Icons.Default.AttachFile, "Attach photo", tint = Color(0xFF63728A)) }
             OutlinedTextField(value = vm.draft, onValueChange = { vm.draft = it }, placeholder = { Text("Message") }, modifier = Modifier.weight(1f), maxLines = 4, shape = RoundedCornerShape(22.dp))
             Spacer(Modifier.width(8.dp))
