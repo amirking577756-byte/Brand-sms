@@ -57,6 +57,24 @@ case 'POST me/password': {
     ok();
 }
 
+/* =================== BROADCAST =================== */
+case 'GET broadcast/latest': {
+    auth(['user', 'agent']);
+    $b = row('SELECT id,body,created_at FROM broadcasts WHERE active=1 ORDER BY id DESC LIMIT 1');
+    if ($b) $b['text'] = $b['body'];
+    ok(['broadcast' => $b ? ['id'=>(int)$b['id'], 'text'=>(string)$b['body'], 'time'=>(int)$b['created_at']] : null]);
+}
+case 'POST admin/broadcast': {
+    auth(['admin']);
+    $text = str_in('text', 2000);
+    if ($text === '') fail('Broadcast message is empty', 422, 'empty');
+    $now = time();
+    q('INSERT INTO broadcasts(body,created_at,active) VALUES(?,?,1)', [$text, $now]);
+    $id = (int)db()->lastInsertId();
+    push_to_all('Brand SMS Support', $text, ['type'=>'broadcast', 'broadcast_id'=>(string)$id]);
+    ok(['broadcast'=>['id'=>$id, 'text'=>$text, 'time'=>$now]]);
+}
+
 /* =================== USER CHAT =================== */
 case 'GET messages': {
     $u = auth(['user']);

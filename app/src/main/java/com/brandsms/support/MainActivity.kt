@@ -73,6 +73,7 @@ data class Session(val token:String,val name:String,val role:String)
 data class Msg(val id:Long,val mine:Boolean,val text:String,val time:Long,val status:String="sent",val reaction:String="",val fileName:String?=null,val fileMime:String?=null,val fileUrl:String?=null)
 data class AdminUser(val id:Int,val name:String,val username:String)
 data class Thread(val id:Int,val name:String,val preview:String,val unread:Int)
+data class BroadcastMessage(val id:Long,val text:String,val time:Long)
 
 private fun displayName(c: Context, uri: Uri): String {
     c.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cur ->
@@ -158,6 +159,7 @@ class AppVm:ViewModel(){
 	 }
 	 var session by mutableStateOf<Session?>(null); private set; var error by mutableStateOf<String?>(null); private set; var busy by mutableStateOf(false); private set
  var messages by mutableStateOf(listOf<Msg>()); private set; var threads by mutableStateOf(listOf<Thread>()); private set; var users by mutableStateOf(listOf<AdminUser>()); private set; var activeThread by mutableStateOf<Thread?>(null); var draft by mutableStateOf(""); var lastId=0L
+ var broadcast by mutableStateOf<BroadcastMessage?>(null); private set; var broadcastBusy by mutableStateOf(false); private set
  fun restore(c:Context){c.getSharedPreferences("brand_sms",0).getString("token",null)?.let{session=Session(it,c.getSharedPreferences("brand_sms",0).getString("name","")?:"",c.getSharedPreferences("brand_sms",0).getString("role","user")?:"user")}}
  fun login(c:Context,u:String,p:String)=viewModelScope.launch{busy=true;error=null;val r=call("/api/auth/login","POST",JSONObject().put("username",u).put("password",p).put("device","android"),null);busy=false;if(r.first){val j=JSONObject(r.second);val x=j.getJSONObject("user");val s=Session(j.getString("token"),x.optString("name",u),x.optString("role","user"));session=s;c.getSharedPreferences("brand_sms",0).edit().putString("token",s.token).putString("name",s.name).putString("role",s.role).putString("username",u).apply()}else error=r.second}
  fun logout(c:Context){session=null;messages=emptyList();c.getSharedPreferences("brand_sms",0).edit().clear().apply()}
@@ -172,6 +174,9 @@ class AppVm:ViewModel(){
  }
  fun loadUser(first:Boolean=false)=viewModelScope.launch{val s=session?:return@launch;if(first)busy=true;val q=if(first||lastId==0L)"?limit=50" else "?after_id=$lastId";val r=call("/api/messages$q","GET",null,s.token);busy=false;if(r.first)applyPayload(JSONObject(r.second),first)else if(first)error=r.second}
  fun loadThreads()=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/staff/inbox?filter=all","GET",null,s.token);if(r.first){val a=JSONObject(r.second).optJSONArray("conversations");threads=buildList{if(a!=null)for(i in 0 until a.length()){val x=a.getJSONObject(i);add(Thread(x.getInt("id"),x.optString("name"),x.optString("last_preview"),x.optInt("unread_agent")))}}}}
+ fun loadBroadcast(c:Context)=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/broadcast/latest","GET",null,s.token);if(r.first){val j=JSONObject(r.second);val b=j.optJSONObject("broadcast");val seen=c.getSharedPreferences("brand_sms",0).getLong("dismissed_broadcast",0L);broadcast=if(b!=null&&b.optLong("id")>seen)BroadcastMessage(b.getLong("id"),b.optString("text"),b.optLong("time"))else null}}
+ fun dismissBroadcast(c:Context){broadcast?.let{c.getSharedPreferences("brand_sms",0).edit().putLong("dismissed_broadcast",it.id).apply()};broadcast=null}
+ fun sendBroadcast(text:String)=viewModelScope.launch{val s=session?:return@launch;broadcastBusy=true;val r=call("/api/admin/broadcast","POST",JSONObject().put("text",text),s.token);broadcastBusy=false;if(!r.first)error=r.second}
  fun loadUsers()=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/admin/users","GET",null,s.token);if(r.first){val a=JSONObject(r.second).optJSONArray("users");users=buildList{if(a!=null)for(i in 0 until a.length()){val x=a.getJSONObject(i);add(AdminUser(x.getInt("id"),x.optString("name"),x.optString("username")))}}}}
  fun openThread(t:Thread)=viewModelScope.launch{activeThread=t;messages=emptyList();lastId=0;val s=session?:return@launch;val r=call("/api/staff/chat/${t.id}","GET",null,s.token);if(r.first)parse(JSONObject(r.second))}
  private fun parse(j:JSONObject){lastId=0;applyPayload(j,true)}
@@ -187,7 +192,7 @@ class AppVm:ViewModel(){
  fun resetUserPassword(id:Int,pass:String)=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/admin/user-password/$id","POST",JSONObject().put("password",pass),s.token);if(!r.first)error=r.second}
  fun deleteMessage(id:Long)=viewModelScope.launch{val s=session?:return@launch;val p=if(s.role=="admin"&&activeThread!=null)"/api/staff/message/$id/delete" else "/api/messages/$id/delete";val r=call(p,"POST",JSONObject(),s.token);if(r.first){messages=messages.filterNot{it.id==id}}else error=r.second}
  fun react(id:Long,emoji:String)=viewModelScope.launch{val s=session?:return@launch;val path=if(s.role=="admin")"/api/staff/message/$id/reaction" else "/api/messages/$id/reaction";call(path,"POST",JSONObject().put("reaction",emoji),s.token);if(s.role=="admin")activeThread?.let{openThread(it)}else loadUser(true)}
- fun start(){viewModelScope.launch{while(session!=null){if(session!!.role=="admin"){if(activeThread!=null)refreshActiveThread()else loadThreads()}else loadUser(false);delay(2500)}}}
+ fun start(){viewModelScope.launch{while(session!=null){if(session!!.role=="admin"){if(activeThread!=null)refreshActiveThread()else loadThreads()}else { loadUser(false); appContext?.let { loadBroadcast(it) } };delay(2500)}}}
  private suspend fun call(path:String,method:String,json:JSONObject?,token:String?):Pair<Boolean,String> = withContext(Dispatchers.IO) {
   try { val b=json?.toString()?.toRequestBody("application/json".toMediaType()); val q=Request.Builder().url(base+path).header("Authorization","Bearer ${token?:""}"); if(method=="POST") q.post(b ?: "{}".toRequestBody("application/json".toMediaType())) else q.get(); http.newCall(q.build()).execute().use { val z=it.body?.string() ?: "{}"; val j=JSONObject(z); Pair(j.optBoolean("ok",it.isSuccessful),if(j.optBoolean("ok",it.isSuccessful)) z else j.optString("message","Something went wrong")) } } catch(e:Exception) { Pair(false,"Connection problem. Please try again.") }
  }
@@ -219,8 +224,9 @@ class AppVm:ViewModel(){
 
 @Composable private fun UserChat(vm:AppVm,c:Context){
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){it?.let{vm.sendFile(c,it)}}
-    LaunchedEffect(Unit){vm.loadUser(true);vm.start()}
+    LaunchedEffect(Unit){vm.loadUser(true);vm.loadBroadcast(c);vm.start()}
     ChatLayout(vm,c,"Support team","We usually reply quickly",{vm.logout(c)},{picker.launch(arrayOf("*/*"))})
+    vm.broadcast?.let { BroadcastDialog(it, { vm.dismissBroadcast(c) }) }
 }
 
 @Composable
@@ -238,6 +244,7 @@ private fun AdminHome(vm: AppVm, c: Context) {
         }
         if (tab == 0) {
             if (vm.activeThread == null) {
+                BroadcastPanel(vm)
                 OutlinedTextField(inboxQuery, { inboxQuery = it }, singleLine = true, leadingIcon = { Icon(Icons.Default.Search, "Search inbox", tint = Blue) }, placeholder = { Text("Search users by name") }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), shape = RoundedCornerShape(15.dp))
                 LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
                     items(filteredThreads) { t ->
@@ -256,6 +263,29 @@ private fun AdminHome(vm: AppVm, c: Context) {
             }
         } else UserManager(vm)
     }
+}
+
+@Composable
+private fun BroadcastPanel(vm: AppVm) {
+    var text by remember { mutableStateOf("") }
+    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Campaign, null, tint = Blue)
+                Spacer(Modifier.width(8.dp))
+                Text("Broadcast all users", fontWeight = FontWeight.Bold, color = Navy)
+            }
+            OutlinedTextField(text, { text = it }, placeholder = { Text("Write an announcement") }, minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(12.dp))
+            Button(onClick = { vm.sendBroadcast(text.trim()); text = "" }, enabled = text.isNotBlank() && !vm.broadcastBusy, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(12.dp)) {
+                Icon(Icons.Default.Send, null); Spacer(Modifier.width(6.dp)); Text("Send broadcast")
+            }
+        }
+    }
+}
+
+@Composable
+private fun BroadcastDialog(b: BroadcastMessage, onDismiss: () -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, icon = { Icon(Icons.Default.Campaign, null, tint = Blue) }, title = { Text("Brand SMS announcement") }, text = { Text(b.text) }, confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } })
 }
 
 @Composable
@@ -304,7 +334,7 @@ private fun ChatLayout(vm: AppVm, c: Context, title: String, subtitle: String, o
     var selected by remember { mutableStateOf<Msg?>(null) }
     var selectedImage by remember { mutableStateOf<Msg?>(null) }
     LaunchedEffect(vm.messages.lastOrNull()?.id) { if (vm.messages.isNotEmpty()) { kotlinx.coroutines.yield(); list.animateScrollToItem(vm.messages.lastIndex) } }
-    Column(modifier = Modifier.fillMaxSize().background(Bg).imePadding()) {
+    Column(modifier = Modifier.fillMaxSize().background(Bg)) {
         Row(Modifier.fillMaxWidth().background(Color.White).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(if (vm.session?.role == "admin") Icons.Default.ArrowBack else Icons.Default.SupportAgent, "Back", tint = Blue) }
             Column(modifier = Modifier.weight(1f)) {
@@ -316,7 +346,7 @@ private fun ChatLayout(vm: AppVm, c: Context, title: String, subtitle: String, o
         LazyColumn(
             modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
             state = list,
-            contentPadding = PaddingValues(top = 15.dp, bottom = 92.dp),
+            contentPadding = PaddingValues(vertical = 15.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             items(vm.messages, key = { it.id }) { m ->

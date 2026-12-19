@@ -56,6 +56,7 @@ function db(): PDO {
         CREATE INDEX IF NOT EXISTS ix_msg_upd ON messages(conv_id, updated_at);
         CREATE UNIQUE INDEX IF NOT EXISTS ux_msg_client ON messages(conv_id, sender_role, client_id) WHERE client_id IS NOT NULL;
         CREATE TABLE IF NOT EXISTS canned(id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS broadcasts(id INTEGER PRIMARY KEY, body TEXT NOT NULL, created_at INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE IF NOT EXISTS hits(k TEXT PRIMARY KEY, n INTEGER NOT NULL, exp INTEGER NOT NULL) WITHOUT ROWID;
         ");
         $pdo->exec('PRAGMA user_version = 1');
@@ -73,6 +74,10 @@ function db(): PDO {
         $cols = $pdo->query('PRAGMA table_info(messages)')->fetchAll(PDO::FETCH_COLUMN, 1);
         if (!in_array('att_name', $cols, true)) $pdo->exec('ALTER TABLE messages ADD COLUMN att_name TEXT');
         $pdo->exec('PRAGMA user_version = 4');
+    }
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() < 5) {
+        $pdo->exec('CREATE TABLE IF NOT EXISTS broadcasts(id INTEGER PRIMARY KEY, body TEXT NOT NULL, created_at INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1)');
+        $pdo->exec('PRAGMA user_version = 5');
     }
     return $pdo;
 }
@@ -288,6 +293,9 @@ function fcm_access_token(array $sa): ?string {
     if (empty($r['access_token'])) return null;
     @file_put_contents($cache, json_encode(['token' => $r['access_token'], 'exp' => $now + (int)($r['expires_in'] ?? 3000)]));
     return $r['access_token'];
+}
+function push_to_all(string $title, string $text, array $data = []): void {
+    foreach (rows("SELECT id FROM users WHERE role IN ('user','agent') AND blocked=0") as $u) push_to_user((int)$u['id'], $title, $text, $data);
 }
 function push_to_user(int $uid, string $title, string $text, array $data = []): void {
     $path = env('FCM_SERVICE_ACCOUNT');
