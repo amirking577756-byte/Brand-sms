@@ -159,7 +159,7 @@ class AppVm:ViewModel(){
 	 var session by mutableStateOf<Session?>(null); private set; var error by mutableStateOf<String?>(null); private set; var busy by mutableStateOf(false); private set
  var messages by mutableStateOf(listOf<Msg>()); private set; var threads by mutableStateOf(listOf<Thread>()); private set; var users by mutableStateOf(listOf<AdminUser>()); private set; var activeThread by mutableStateOf<Thread?>(null); var draft by mutableStateOf(""); var lastId=0L
  fun restore(c:Context){c.getSharedPreferences("brand_sms",0).getString("token",null)?.let{session=Session(it,c.getSharedPreferences("brand_sms",0).getString("name","")?:"",c.getSharedPreferences("brand_sms",0).getString("role","user")?:"user")}}
- fun login(c:Context,u:String,p:String)=viewModelScope.launch{busy=true;error=null;val r=call("/api/auth/login","POST",JSONObject().put("username",u).put("password",p).put("device","android"),null);busy=false;if(r.first){val j=JSONObject(r.second);val x=j.getJSONObject("user");val s=Session(j.getString("token"),x.optString("name",u),x.optString("role","user"));session=s;c.getSharedPreferences("brand_sms",0).edit().putString("token",s.token).putString("name",s.name).putString("role",s.role).apply()}else error=r.second}
+ fun login(c:Context,u:String,p:String)=viewModelScope.launch{busy=true;error=null;val r=call("/api/auth/login","POST",JSONObject().put("username",u).put("password",p).put("device","android"),null);busy=false;if(r.first){val j=JSONObject(r.second);val x=j.getJSONObject("user");val s=Session(j.getString("token"),x.optString("name",u),x.optString("role","user"));session=s;c.getSharedPreferences("brand_sms",0).edit().putString("token",s.token).putString("name",s.name).putString("role",s.role).putString("username",u).apply()}else error=r.second}
  fun logout(c:Context){session=null;messages=emptyList();c.getSharedPreferences("brand_sms",0).edit().clear().apply()}
  private fun applyPayload(j:JSONObject, replace:Boolean=false){
     val incoming=mutableListOf<Msg>(); val a=j.optJSONArray("messages")
@@ -197,7 +197,7 @@ class AppVm:ViewModel(){
 @Composable fun BrandApp(vm:AppVm=viewModel()) { val c=LocalContext.current; LaunchedEffect(Unit){vm.attachContext(c);vm.restore(c)}; MaterialTheme(colorScheme=lightColorScheme(primary=Blue,secondary=Mint,background=Bg,surface=Color.White)){Surface(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),color=Bg){when{vm.session==null->Login(vm,c);vm.session!!.role=="admin"->AdminHome(vm,c);else->UserChat(vm,c)}}}}
 
 @Composable private fun Login(vm:AppVm,c:Context){
-    var u by remember{mutableStateOf("")}; var p by remember{mutableStateOf("")}
+    var u by remember{mutableStateOf(c.getSharedPreferences("brand_sms",0).getString("username","") ?: "")}; var p by remember{mutableStateOf("")}
     Column(Modifier.fillMaxSize().padding(28.dp).imePadding(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
         Box(Modifier.size(92.dp).clip(RoundedCornerShape(28.dp)).background(Blue),contentAlignment=Alignment.Center){
             Surface(Modifier.size(62.dp),shape=CircleShape,color=Color.White.copy(alpha=.16f)){Box(contentAlignment=Alignment.Center){Icon(Icons.Default.VerifiedUser,null,tint=Color.White,modifier=Modifier.size(38.dp))}}
@@ -226,6 +226,8 @@ class AppVm:ViewModel(){
 @Composable
 private fun AdminHome(vm: AppVm, c: Context) {
     var tab by remember { mutableStateOf(0) }
+    var inboxQuery by remember { mutableStateOf("") }
+    val filteredThreads = vm.threads.filter { inboxQuery.isBlank() || it.name.contains(inboxQuery, true) || it.preview.contains(inboxQuery, true) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { vm.sendFile(c, it) } }
     LaunchedEffect(Unit) { vm.loadThreads(); vm.loadUsers(); vm.start() }
     Column(modifier = Modifier.fillMaxSize()) {
@@ -236,8 +238,9 @@ private fun AdminHome(vm: AppVm, c: Context) {
         }
         if (tab == 0) {
             if (vm.activeThread == null) {
-                LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(12.dp)) {
-                    items(vm.threads) { t ->
+                OutlinedTextField(inboxQuery, { inboxQuery = it }, singleLine = true, leadingIcon = { Icon(Icons.Default.Search, "Search inbox", tint = Blue) }, placeholder = { Text("Search users by name") }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), shape = RoundedCornerShape(15.dp))
+                LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                    items(filteredThreads) { t ->
                         Card(onClick = { vm.openThread(t) }, modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(44.dp).clip(CircleShape).background(Mint), contentAlignment = Alignment.Center) { Text(t.name.take(1).uppercase(), fontWeight = FontWeight.Bold, color = Color.White) }
@@ -301,7 +304,7 @@ private fun ChatLayout(vm: AppVm, c: Context, title: String, subtitle: String, o
     var selected by remember { mutableStateOf<Msg?>(null) }
     var selectedImage by remember { mutableStateOf<Msg?>(null) }
     LaunchedEffect(vm.messages.lastOrNull()?.id) { if (vm.messages.isNotEmpty()) { kotlinx.coroutines.yield(); list.animateScrollToItem(vm.messages.lastIndex) } }
-    Column(modifier = Modifier.fillMaxSize().background(Bg)) {
+    Column(modifier = Modifier.fillMaxSize().background(Bg).imePadding()) {
         Row(Modifier.fillMaxWidth().background(Color.White).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(if (vm.session?.role == "admin") Icons.Default.ArrowBack else Icons.Default.SupportAgent, "Back", tint = Blue) }
             Column(modifier = Modifier.weight(1f)) {
@@ -364,7 +367,7 @@ private fun ChatLayout(vm: AppVm, c: Context, title: String, subtitle: String, o
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().background(Color.White).imePadding().padding(10.dp), verticalAlignment = Alignment.Bottom) {
+        Row(Modifier.fillMaxWidth().background(Color.White).padding(10.dp), verticalAlignment = Alignment.Bottom) {
             IconButton(onClick = onAttach) { Icon(Icons.Default.AttachFile, "Attach photo", tint = Color(0xFF63728A)) }
             OutlinedTextField(value = vm.draft, onValueChange = { vm.draft = it }, placeholder = { Text("Message") }, modifier = Modifier.weight(1f), maxLines = 4, shape = RoundedCornerShape(22.dp))
             Spacer(Modifier.width(8.dp))
