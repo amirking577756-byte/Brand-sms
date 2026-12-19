@@ -114,7 +114,7 @@ class AppVm:ViewModel(){
 			 val uri=FileProvider.getUriForFile(c,"com.brandsms.support.fileprovider",out)
 			 val view=Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime)
 				.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-				.setClipData(ClipData.newRawUri("shared_file",uri))
+			 view.clipData=ClipData.newRawUri("shared_file",uri)
 			 c.startActivity(Intent.createChooser(view,"Open with").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
 		 } catch(_:Exception) {}
 	 }
