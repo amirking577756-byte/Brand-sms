@@ -5,12 +5,16 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
 import android.provider.OpenableColumns
+import android.provider.MediaStore
+import android.os.Environment
+import android.widget.Toast
 import android.media.RingtoneManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -103,29 +107,54 @@ class AppVm:ViewModel(){
 	 private var appContext:Context?=null
 	 fun attachContext(c:Context){appContext=c.applicationContext;val nm=appContext!!.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager;if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(NotificationChannel("messages","Messages",NotificationManager.IMPORTANCE_HIGH).apply{setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),null)})}
 	 private fun alert(incoming:Boolean){val c=appContext?:return;try{RingtoneManager.getRingtone(c,RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)).play()}catch(_:Exception){};if(incoming)try{val n=NotificationCompat.Builder(c,"messages").setSmallIcon(android.R.drawable.ic_dialog_email).setContentTitle("Brand SMS Support").setContentText("New support message").setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH).build();(c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(77,n)}catch(_:SecurityException){}}
-	 fun openAttachment(c:Context,m:Msg)=viewModelScope.launch{
-		 val s=session?:return@launch; val url=m.fileUrl?:return@launch
+	 private suspend fun fetchAttachment(c:Context,m:Msg):Pair<File,String>? = withContext(Dispatchers.IO){
+		 val s=session?:return@withContext null; val url=m.fileUrl?.takeIf{it.isNotBlank()} ?: return@withContext null
 		 try {
 			 val r=http.newCall(Request.Builder().url(base+url).header("Authorization","Bearer ${s.token}").build()).execute()
-			 if(!r.isSuccessful) return@launch
+			 if(!r.isSuccessful) return@withContext null
 			 val original=(m.fileName ?: "shared_file").replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "shared_file" }
-			 val out=File(c.cacheDir, "${m.id}_$original")
-			r.body?.byteStream()?.use{input->FileOutputStream(out).use{output->input.copyTo(output)}} ?: return@launch
+			 val out=File.createTempFile("attachment_${m.id}_", "_${original}", c.cacheDir)
+			r.body?.byteStream()?.use{input->FileOutputStream(out).use{output->input.copyTo(output)}} ?: return@withContext null
 			 val inferred=MimeTypes.fromName(original)
 			 val mime=if(inferred.isNotBlank()) inferred else (m.fileMime?.takeIf{it.isNotBlank()} ?: "*/*")
-			 val uri=FileProvider.getUriForFile(c,"com.brandsms.support.fileprovider",out)
-			 val view=Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime)
-				.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+			 Pair(out,mime)
+		 } catch(_:Exception) { null }
+	 }
+
+	 fun downloadAttachment(c:Context,m:Msg)=viewModelScope.launch{
+		 val original=(m.fileName ?: "shared_file").replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "shared_file" }
+		 val result=fetchAttachment(c,m)
+		 if(result==null){Toast.makeText(c,"File download failed",Toast.LENGTH_LONG).show();return@launch}
+		 val (temp,mime)=result
+		 try {
+			 if(Build.VERSION.SDK_INT>=29){
+				 val values=ContentValues().apply{put(MediaStore.Downloads.DISPLAY_NAME,original);put(MediaStore.Downloads.MIME_TYPE,mime);put(MediaStore.Downloads.IS_PENDING,1)}
+				 val uri=c.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values) ?: throw IllegalStateException()
+				c.contentResolver.openOutputStream(uri)?.use{out->temp.inputStream().use{it.copyTo(out)}} ?: throw IllegalStateException()
+				values.clear();values.put(MediaStore.Downloads.IS_PENDING,0);c.contentResolver.update(uri,values,null,null)
+			 } else {
+				 val dir=c.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: c.cacheDir; temp.copyTo(File(dir,original),true)
+			 }
+			 Toast.makeText(c,"File downloaded: $original",Toast.LENGTH_LONG).show()
+		 } catch(_:Exception){Toast.makeText(c,"File download failed",Toast.LENGTH_LONG).show()} finally {temp.delete()}
+	 }
+
+	 fun openAttachment(c:Context,m:Msg)=viewModelScope.launch{
+		 val original=(m.fileName ?: "shared_file").replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "shared_file" }
+		 val result=fetchAttachment(c,m)
+		 if(result==null){Toast.makeText(c,"File could not be downloaded",Toast.LENGTH_LONG).show();return@launch}
+		 val (temp,mime)=result
+		 try {
+			 val uri=FileProvider.getUriForFile(c,"com.brandsms.support.fileprovider",temp)
+			 val view=Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
 			 view.clipData=ClipData.newRawUri("shared_file",uri)
-			 try {
-				 c.startActivity(Intent.createChooser(view,"Open with").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
-			 } catch(_:ActivityNotFoundException) {
-				 val share=Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM,uri)
-					.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+			 try { c.startActivity(Intent.createChooser(view,"Open with").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)) }
+			 catch(_:ActivityNotFoundException) {
+				 val share=Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
 				 share.clipData=ClipData.newRawUri("shared_file",uri)
 				 c.startActivity(Intent.createChooser(share,"Open or share with").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
 			 }
-		 } catch(_:Exception) {}
+		 } catch(_:Exception){Toast.makeText(c,"No app can open $original",Toast.LENGTH_LONG).show()}
 	 }
 	 var session by mutableStateOf<Session?>(null); private set; var error by mutableStateOf<String?>(null); private set; var busy by mutableStateOf(false); private set
  var messages by mutableStateOf(listOf<Msg>()); private set; var threads by mutableStateOf(listOf<Thread>()); private set; var users by mutableStateOf(listOf<AdminUser>()); private set; var activeThread by mutableStateOf<Thread?>(null); var draft by mutableStateOf(""); var lastId=0L
@@ -150,7 +179,7 @@ class AppVm:ViewModel(){
  private fun msg(m:JSONObject): Msg {
     val ownRole = if (session?.role == "admin") "agent" else "user"
     val attachment = m.optJSONObject("file") ?: m.optJSONObject("image")
-    return Msg(m.getLong("id"), m.optString("from") == ownRole, m.optString("text"), m.optLong("time"), m.optString("status", "sent"), m.optString("reaction", ""), attachment?.optString("name") ?: if (attachment != null) "Shared file" else null, attachment?.optString("mime"), attachment?.optString("url"))
+    return Msg(m.getLong("id"), m.optString("from") == ownRole, m.optString("text"), m.optLong("time"), m.optString("status", "sent"), m.optString("reaction", ""), attachment?.optString("name") ?: if (attachment != null) "Shared file" else null, attachment?.optString("mime"), attachment?.optString("url")?.takeIf{it.isNotBlank()}))
  }
  fun send(){val text=draft.trim();if(text.isEmpty())return;draft="";viewModelScope.launch{val s=session?:return@launch;val path=if(s.role=="admin"&&activeThread!=null)"/api/staff/send/${activeThread!!.id}" else "/api/messages";val r=call(path,"POST",JSONObject().put("text",text).put("client_id",UUID.randomUUID().toString()),s.token);if(r.first){alert(false);if(s.role=="admin")openThread(activeThread!!)else loadUser(false)}else error=r.second}}
  fun sendFile(c:Context,uri:Uri){viewModelScope.launch{val s=session?:return@launch;val tmp=File.createTempFile("upload",".bin",c.cacheDir);c.contentResolver.openInputStream(uri)?.use{input->tmp.outputStream().use{input.copyTo(it)}};val body=MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("client_id",UUID.randomUUID().toString()).addFormDataPart("file",displayName(c,uri),tmp.asRequestBody((c.contentResolver.getType(uri) ?: "application/octet-stream").toMediaType())).build();val path=if(s.role=="admin"&&activeThread!=null)"/api/staff/send/${activeThread!!.id}" else "/api/messages";val r=callForm(path,body,s.token);tmp.delete();if(r.first){alert(false);if(s.role=="admin")activeThread?.let{openThread(it)}else loadUser(false)}else error=r.second}}
@@ -294,6 +323,12 @@ private fun ChatLayout(vm: AppVm, c: Context, title: String, subtitle: String, o
                                         Icon(Icons.Default.InsertDriveFile, null, tint = if (m.mine) Color.White else Blue, modifier = Modifier.size(22.dp))
                                         Spacer(Modifier.width(8.dp))
                                         Text(fileName, color = if (m.mine) Color.White else Navy, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                if (m.fileUrl != null && m.fileMime?.startsWith("image/") != true) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        TextButton(onClick = { vm.downloadAttachment(c, m) }) { Text("Download", color = if (m.mine) Color.White else Blue) }
+                                        TextButton(onClick = { vm.openAttachment(c, m) }) { Text("Open", color = if (m.mine) Color.White else Blue) }
                                     }
                                 }
                                 if (m.text.isNotBlank()) Text(m.text, color = if (m.mine) Color.White else Navy)
