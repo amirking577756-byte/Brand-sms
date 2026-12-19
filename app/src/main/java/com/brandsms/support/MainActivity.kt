@@ -1,0 +1,347 @@
+package com.brandsms.support
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Build
+import android.provider.OpenableColumns
+import android.media.RingtoneManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.core.view.WindowCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.content.FileProvider
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+import java.util.UUID
+
+private val Navy = Color(0xFF10213F); private val Blue = Color(0xFF1967F2); private val Mint = Color(0xFF22C7A2); private val Bg = Color(0xFFF4F7FB)
+data class Session(val token:String,val name:String,val role:String)
+data class Msg(val id:Long,val mine:Boolean,val text:String,val time:Long,val status:String="sent",val reaction:String="",val fileName:String?=null,val fileMime:String?=null,val fileUrl:String?=null)
+data class AdminUser(val id:Int,val name:String,val username:String)
+data class Thread(val id:Int,val name:String,val preview:String,val unread:Int)
+
+private fun displayName(c: Context, uri: Uri): String {
+    c.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cur ->
+        if (cur.moveToFirst()) return cur.getString(0) ?: "Shared file"
+    }
+    return uri.lastPathSegment?.substringAfterLast('/') ?: "Shared file"
+}
+
+private object MimeTypes {
+    fun fromName(name:String):String = when(name.substringAfterLast('.', "").lowercase(Locale.US)) {
+        "apk" -> "application/vnd.android.package-archive"
+        "zip" -> "application/zip"
+        "pdf" -> "application/pdf"
+        "doc" -> "application/msword"
+        "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "xls" -> "application/vnd.ms-excel"
+        "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        "ppt" -> "application/vnd.ms-powerpoint"
+        "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        "txt" -> "text/plain"
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        "gif" -> "image/gif"
+        else -> "application/octet-stream"
+    }
+}
+
+class MainActivity:ComponentActivity(){ override fun onCreate(b:Bundle?){super.onCreate(b);WindowCompat.setDecorFitsSystemWindows(window,false);if(Build.VERSION.SDK_INT>=33)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),42);setContent{BrandApp()}} }
+
+class AppVm:ViewModel(){
+	 private val http=OkHttpClient(); private val base=BuildConfig.BASE_URL.trimEnd('/')
+	 private var appContext:Context?=null
+	 fun attachContext(c:Context){appContext=c.applicationContext;val nm=appContext!!.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager;if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(NotificationChannel("messages","Messages",NotificationManager.IMPORTANCE_HIGH).apply{setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),null)})}
+	 private fun alert(incoming:Boolean){val c=appContext?:return;try{RingtoneManager.getRingtone(c,RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)).play()}catch(_:Exception){};if(incoming)try{val n=NotificationCompat.Builder(c,"messages").setSmallIcon(android.R.drawable.ic_dialog_email).setContentTitle("Brand SMS Support").setContentText("New support message").setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH).build();(c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(77,n)}catch(_:SecurityException){}}
+	 fun openAttachment(c:Context,m:Msg)=viewModelScope.launch{
+		 val s=session?:return@launch; val url=m.fileUrl?:return@launch
+		 try {
+			 val r=http.newCall(Request.Builder().url(base+url).header("Authorization","Bearer ${s.token}").build()).execute()
+			 if(!r.isSuccessful) return@launch
+			 val original=(m.fileName ?: "shared_file").replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "shared_file" }
+			 val out=File(c.cacheDir, "${m.id}_$original")
+			r.body?.byteStream()?.use{input->FileOutputStream(out).use{output->input.copyTo(output)}} ?: return@launch
+			 val mime=(m.fileMime?.takeIf{it.isNotBlank()} ?: MimeTypes.fromName(original))
+			 val uri=FileProvider.getUriForFile(c,"com.brandsms.support.fileprovider",out)
+			 val view=Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime)
+				.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+				.setClipData(ClipData.newRawUri("shared_file",uri))
+			 c.startActivity(Intent.createChooser(view,"Open with").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+		 } catch(_:Exception) {}
+	 }
+	 var session by mutableStateOf<Session?>(null); private set; var error by mutableStateOf<String?>(null); private set; var busy by mutableStateOf(false); private set
+ var messages by mutableStateOf(listOf<Msg>()); private set; var threads by mutableStateOf(listOf<Thread>()); private set; var users by mutableStateOf(listOf<AdminUser>()); private set; var activeThread by mutableStateOf<Thread?>(null); var draft by mutableStateOf(""); var lastId=0L
+ fun restore(c:Context){c.getSharedPreferences("brand_sms",0).getString("token",null)?.let{session=Session(it,c.getSharedPreferences("brand_sms",0).getString("name","")?:"",c.getSharedPreferences("brand_sms",0).getString("role","user")?:"user")}}
+ fun login(c:Context,u:String,p:String)=viewModelScope.launch{busy=true;error=null;val r=call("/api/auth/login","POST",JSONObject().put("username",u).put("password",p).put("device","android"),null);busy=false;if(r.first){val j=JSONObject(r.second);val x=j.getJSONObject("user");val s=Session(j.getString("token"),x.optString("name",u),x.optString("role","user"));session=s;c.getSharedPreferences("brand_sms",0).edit().putString("token",s.token).putString("name",s.name).putString("role",s.role).apply()}else error=r.second}
+ fun logout(c:Context){session=null;messages=emptyList();c.getSharedPreferences("brand_sms",0).edit().clear().apply()}
+ private fun applyPayload(j:JSONObject, replace:Boolean=false){
+    val incoming=mutableListOf<Msg>(); val a=j.optJSONArray("messages")
+    if(a!=null)for(i in 0 until a.length())incoming+=msg(a.getJSONObject(i))
+    val deleted=mutableSetOf<Long>(); val d=j.optJSONArray("deleted_ids")
+    if(d!=null)for(i in 0 until d.length())deleted+=d.getLong(i)
+    val known=messages.map{it.id}.toSet();if(!replace&&incoming.any{it.id !in known&&!it.mine})alert(true)
+    messages=(if(replace) incoming else messages+incoming).filterNot{it.id in deleted}.distinctBy{it.id}
+    lastId=messages.maxOfOrNull{it.id}?:lastId
+ }
+ fun loadUser(first:Boolean=false)=viewModelScope.launch{val s=session?:return@launch;if(first)busy=true;val q=if(first||lastId==0L)"?limit=50" else "?after_id=$lastId";val r=call("/api/messages$q","GET",null,s.token);busy=false;if(r.first)applyPayload(JSONObject(r.second),first)else if(first)error=r.second}
+ fun loadThreads()=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/staff/inbox?filter=all","GET",null,s.token);if(r.first){val a=JSONObject(r.second).optJSONArray("conversations");threads=buildList{if(a!=null)for(i in 0 until a.length()){val x=a.getJSONObject(i);add(Thread(x.getInt("id"),x.optString("name"),x.optString("last_preview"),x.optInt("unread_agent")))}}}}
+ fun loadUsers()=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/admin/users","GET",null,s.token);if(r.first){val a=JSONObject(r.second).optJSONArray("users");users=buildList{if(a!=null)for(i in 0 until a.length()){val x=a.getJSONObject(i);add(AdminUser(x.getInt("id"),x.optString("name"),x.optString("username")))}}}}
+ fun openThread(t:Thread)=viewModelScope.launch{activeThread=t;messages=emptyList();lastId=0;val s=session?:return@launch;val r=call("/api/staff/chat/${t.id}","GET",null,s.token);if(r.first)parse(JSONObject(r.second))}
+ private fun parse(j:JSONObject){lastId=0;applyPayload(j,true)}
+ private fun refreshActiveThread()=viewModelScope.launch{val s=session?:return@launch;val t=activeThread?:return@launch;val q=if(lastId==0L)"" else "?after_id=$lastId";val r=call("/api/staff/chat/${t.id}$q","GET",null,s.token);if(r.first)applyPayload(JSONObject(r.second),lastId==0L)}
+ private fun msg(m:JSONObject): Msg {
+    val ownRole = if (session?.role == "admin") "agent" else "user"
+    val attachment = m.optJSONObject("file") ?: m.optJSONObject("image")
+    return Msg(m.getLong("id"), m.optString("from") == ownRole, m.optString("text"), m.optLong("time"), m.optString("status", "sent"), m.optString("reaction", ""), attachment?.optString("name") ?: if (attachment != null) "Shared file" else null, attachment?.optString("mime"), attachment?.optString("url"))
+ }
+ fun send(){val text=draft.trim();if(text.isEmpty())return;draft="";viewModelScope.launch{val s=session?:return@launch;val path=if(s.role=="admin"&&activeThread!=null)"/api/staff/send/${activeThread!!.id}" else "/api/messages";val r=call(path,"POST",JSONObject().put("text",text).put("client_id",UUID.randomUUID().toString()),s.token);if(r.first){alert(false);if(s.role=="admin")openThread(activeThread!!)else loadUser(false)}else error=r.second}}
+ fun sendFile(c:Context,uri:Uri){viewModelScope.launch{val s=session?:return@launch;val tmp=File.createTempFile("upload",".bin",c.cacheDir);c.contentResolver.openInputStream(uri)?.use{input->tmp.outputStream().use{input.copyTo(it)}};val body=MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("client_id",UUID.randomUUID().toString()).addFormDataPart("file",displayName(c,uri),tmp.asRequestBody((c.contentResolver.getType(uri) ?: "application/octet-stream").toMediaType())).build();val path=if(s.role=="admin"&&activeThread!=null)"/api/staff/send/${activeThread!!.id}" else "/api/messages";val r=callForm(path,body,s.token);tmp.delete();if(r.first){alert(false);if(s.role=="admin")activeThread?.let{openThread(it)}else loadUser(false)}else error=r.second}}
+ fun createUser(name:String,user:String,pass:String)=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/admin/users","POST",JSONObject().put("name",name).put("username",user).put("password",pass),s.token);if(r.first)loadUsers()else error=r.second}
+ fun resetUserPassword(id:Int,pass:String)=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/admin/user-password/$id","POST",JSONObject().put("password",pass),s.token);if(!r.first)error=r.second}
+ fun deleteMessage(id:Long)=viewModelScope.launch{val s=session?:return@launch;val p=if(s.role=="admin"&&activeThread!=null)"/api/staff/message/$id/delete" else "/api/messages/$id/delete";val r=call(p,"POST",JSONObject(),s.token);if(r.first){messages=messages.filterNot{it.id==id}}else error=r.second}
+ fun react(id:Long,emoji:String)=viewModelScope.launch{val s=session?:return@launch;val path=if(s.role=="admin")"/api/staff/message/$id/reaction" else "/api/messages/$id/reaction";call(path,"POST",JSONObject().put("reaction",emoji),s.token);if(s.role=="admin")activeThread?.let{openThread(it)}else loadUser(true)}
+ fun start(){viewModelScope.launch{while(session!=null){if(session!!.role=="admin"){if(activeThread!=null)refreshActiveThread()else loadThreads()}else loadUser(false);delay(2500)}}}
+ private suspend fun call(path:String,method:String,json:JSONObject?,token:String?):Pair<Boolean,String> = withContext(Dispatchers.IO) {
+  try { val b=json?.toString()?.toRequestBody("application/json".toMediaType()); val q=Request.Builder().url(base+path).header("Authorization","Bearer ${token?:""}"); if(method=="POST") q.post(b ?: "{}".toRequestBody("application/json".toMediaType())) else q.get(); http.newCall(q.build()).execute().use { val z=it.body?.string() ?: "{}"; val j=JSONObject(z); Pair(j.optBoolean("ok",it.isSuccessful),if(j.optBoolean("ok",it.isSuccessful)) z else j.optString("message","Something went wrong")) } } catch(e:Exception) { Pair(false,"Connection problem. Please try again.") }
+ }
+ private suspend fun callForm(path:String,body:okhttp3.RequestBody,token:String): Pair<Boolean,String> = withContext(Dispatchers.IO) { try { val r=http.newCall(Request.Builder().url(base+path).header("Authorization","Bearer $token").post(body).build()).execute(); val z=r.body?.string() ?: "{}"; val j=runCatching { JSONObject(z) }.getOrNull(); Pair(r.isSuccessful && (j?.optBoolean("ok", true) ?: true), z) } catch(e:Exception) { Pair(false,e.message ?: "Upload failed") } }
+}
+
+@Composable fun BrandApp(vm:AppVm=viewModel()) { val c=LocalContext.current; LaunchedEffect(Unit){vm.attachContext(c);vm.restore(c)}; MaterialTheme(colorScheme=lightColorScheme(primary=Blue,secondary=Mint,background=Bg,surface=Color.White)){Surface(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),color=Bg){when{vm.session==null->Login(vm,c);vm.session!!.role=="admin"->AdminHome(vm,c);else->UserChat(vm,c)}}}}
+
+@Composable private fun Login(vm:AppVm,c:Context){var u by remember{mutableStateOf("")};var p by remember{mutableStateOf("")};Column(Modifier.fillMaxSize().padding(28.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){Box(Modifier.size(82.dp).clip(RoundedCornerShape(25.dp)).background(Blue),contentAlignment=Alignment.Center){Icon(Icons.Default.SupportAgent,null,tint=Color.White,modifier=Modifier.size(46.dp))};Spacer(Modifier.height(18.dp));Text("Brand SMS Support",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,color=Navy);Text("Secure support workspace",color=Color(0xFF6B7890));Spacer(Modifier.height(28.dp));OutlinedTextField(u,{u=it},label={Text("Username")},singleLine=true,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(15.dp));Spacer(Modifier.height(10.dp));OutlinedTextField(p,{p=it},label={Text("Password")},visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(15.dp));vm.error?.let{Text(it,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(8.dp))};Spacer(Modifier.height(16.dp));Button({vm.login(c,u,p)},enabled=u.isNotBlank()&&p.isNotBlank()&&!vm.busy,modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(15.dp)){Text("Sign in",fontWeight=FontWeight.Bold)};Spacer(Modifier.height(10.dp));Text("Accounts are issued by your administrator",style=MaterialTheme.typography.labelSmall,color=Color(0xFF6B7890))}}
+
+@Composable private fun Header(title:String,subtitle:String,onLogout:()->Unit){Row(Modifier.fillMaxWidth().background(Color.White).padding(16.dp),verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(44.dp).clip(CircleShape).background(Blue),contentAlignment=Alignment.Center){Icon(Icons.Default.SupportAgent,null,tint=Color.White)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text(title,fontWeight=FontWeight.Bold,color=Navy);Text(subtitle,style=MaterialTheme.typography.bodySmall,color=Color(0xFF6B7890))};IconButton(onLogout){Icon(Icons.Default.Logout,"Logout",tint=Color(0xFF63728A))}}}
+
+@Composable private fun UserChat(vm:AppVm,c:Context){
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){it?.let{vm.sendFile(c,it)}}
+    LaunchedEffect(Unit){vm.loadUser(true);vm.start()}
+    ChatLayout(vm,c,"Support team","We usually reply quickly",{vm.logout(c)},{picker.launch(arrayOf("*/*"))})
+}
+
+@Composable
+private fun AdminHome(vm: AppVm, c: Context) {
+    var tab by remember { mutableStateOf(0) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { vm.sendFile(c, it) } }
+    LaunchedEffect(Unit) { vm.loadThreads(); vm.loadUsers(); vm.start() }
+    Column(modifier = Modifier.fillMaxSize()) {
+        Header("Admin workspace", "Manage support from the app") { vm.logout(c) }
+        TabRow(selectedTabIndex = tab) {
+            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Inbox") })
+            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Users") })
+        }
+        if (tab == 0) {
+            if (vm.activeThread == null) {
+                LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(12.dp)) {
+                    items(vm.threads) { t ->
+                        Card(onClick = { vm.openThread(t) }, modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(44.dp).clip(CircleShape).background(Mint), contentAlignment = Alignment.Center) { Text(t.name.take(1).uppercase(), fontWeight = FontWeight.Bold, color = Color.White) }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) { Text(t.name, fontWeight = FontWeight.Bold); Text(t.preview.ifBlank { "No messages yet" }, style = MaterialTheme.typography.bodySmall, color = Color(0xFF687790)) }
+                                if (t.unread > 0) Badge { Text(t.unread.toString()) }
+                            }
+                        }
+                    }
+                }
+            } else {
+                ChatLayout(vm, c, vm.activeThread!!.name, "Customer chat", { vm.activeThread = null }, { picker.launch(arrayOf("*/*")) })
+            }
+        } else UserManager(vm)
+    }
+}
+
+@Composable
+private fun UserManager(vm: AppVm) {
+    var name by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    var resetId by remember { mutableStateOf<Int?>(null) }
+    var resetPass by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("App users", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Navy)
+        Text("Create accounts and reset passwords securely", color = Color(0xFF6B7890))
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 12.dp)) {
+            items(vm.users) { u ->
+                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Column(Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Person, null, tint = Blue)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) { Text(u.name, fontWeight = FontWeight.SemiBold); Text("@${u.username}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF6B7890)) }
+                            TextButton(onClick = { resetId = if (resetId == u.id) null else u.id; resetPass = "" }) { Text(if (resetId == u.id) "Cancel" else "Reset password") }
+                        }
+                        if (resetId == u.id) {
+                            OutlinedTextField(resetPass, { resetPass = it }, label = { Text("New password (8+ characters)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                            Button(onClick = { vm.resetUserPassword(u.id, resetPass); resetPass = ""; resetId = null }, enabled = resetPass.length >= 8, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Save new password") }
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalDivider()
+        OutlinedTextField(name, { name = it }, label = { Text("Full name") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+        OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+        OutlinedTextField(pass, { pass = it }, label = { Text("Password (8+ characters)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+        Button(onClick = { vm.createUser(name, user, pass); name = ""; user = ""; pass = "" }, enabled = name.isNotBlank() && user.length >= 3 && pass.length >= 8, modifier = Modifier.fillMaxWidth().padding(top = 10.dp), shape = RoundedCornerShape(13.dp)) { Text("Create user") }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ChatLayout(vm: AppVm, c: Context, title: String, subtitle: String, onBack: () -> Unit, onAttach: () -> Unit) {
+    val list = rememberLazyListState()
+    var selected by remember { mutableStateOf<Msg?>(null) }
+    var selectedImage by remember { mutableStateOf<Msg?>(null) }
+    LaunchedEffect(vm.messages.size) { if (vm.messages.isNotEmpty()) list.animateScrollToItem(vm.messages.lastIndex) }
+    Column(modifier = Modifier.fillMaxSize().background(Bg)) {
+        Row(Modifier.fillMaxWidth().background(Color.White).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(if (vm.session?.role == "admin") Icons.Default.ArrowBack else Icons.Default.SupportAgent, "Back", tint = Blue) }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Bold, color = Navy)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFF6B7890))
+            }
+            if (vm.session?.role != "admin") Icon(Icons.Default.Lock, null, tint = Mint)
+        }
+        LazyColumn(
+            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+            state = list,
+            contentPadding = PaddingValues(vertical = 15.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            items(vm.messages, key = { it.id }) { m ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (m.mine) Arrangement.End else Arrangement.Start) {
+                    Column(horizontalAlignment = if (m.mine) Alignment.End else Alignment.Start) {
+                        Surface(
+                            color = if (m.mine) Blue else Color.White,
+                            shape = RoundedCornerShape(18.dp, 18.dp, if (m.mine) 4.dp else 18.dp, 18.dp),
+                            shadowElevation = if (m.mine) 0.dp else 1.dp,
+                            modifier = Modifier.combinedClickable(onClick = { if (m.fileUrl != null) { if (m.fileMime?.startsWith("image/") == true) selectedImage = m else vm.openAttachment(c, m) } }, onLongClick = { selected = m })
+                        ) {
+                            Column(Modifier.padding(horizontal = 15.dp, vertical = 10.dp)) {
+                                if (m.fileUrl != null && m.fileMime?.startsWith("image/") == true) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(LocalContext.current)
+                                            .data(BuildConfig.BASE_URL.trimEnd('/') + m.fileUrl)
+                                            .addHeader("Authorization", "Bearer ${vm.session?.token ?: ""}")
+                                            .crossfade(true)
+                                            .build(),
+                                        contentDescription = "Shared photo",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.sizeIn(maxWidth = 260.dp, maxHeight = 220.dp).clip(RoundedCornerShape(12.dp))
+                                    )
+                                }
+                                m.fileName?.let { fileName ->
+                                    if (m.fileMime?.startsWith("image/") != true) Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.InsertDriveFile, null, tint = if (m.mine) Color.White else Blue, modifier = Modifier.size(22.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(fileName, color = if (m.mine) Color.White else Navy, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                if (m.text.isNotBlank()) Text(m.text, color = if (m.mine) Color.White else Navy)
+                            }
+                        }
+                        if (m.reaction.isNotBlank()) {
+                            Surface(color = Color.White, shape = CircleShape, shadowElevation = 2.dp, modifier = Modifier.offset(y = (-7).dp)) {
+                                Text(m.reaction, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp), style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                        if (m.mine) Text(if (m.status == "read") "✓✓" else "✓", style = MaterialTheme.typography.labelSmall, color = if (m.status == "read") Blue else Color(0xFF7A8AA4))
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().background(Color.White).padding(10.dp), verticalAlignment = Alignment.Bottom) {
+            IconButton(onClick = onAttach) { Icon(Icons.Default.AttachFile, "Attach photo", tint = Color(0xFF63728A)) }
+            OutlinedTextField(value = vm.draft, onValueChange = { vm.draft = it }, placeholder = { Text("Message") }, modifier = Modifier.weight(1f), maxLines = 4, shape = RoundedCornerShape(22.dp))
+            Spacer(Modifier.width(8.dp))
+            IconButton(onClick = { vm.send() }, enabled = vm.draft.isNotBlank(), modifier = Modifier.size(48.dp).clip(CircleShape).background(Blue)) { Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = Color.White) }
+        }
+    }
+    selected?.let { m ->
+        AlertDialog(
+            onDismissRequest = { selected = null },
+            title = { Text("Message options") },
+            text = {
+                Column {
+                    Text("Reaction", style = MaterialTheme.typography.labelLarge, color = Color(0xFF687790))
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        listOf("👍", "❤️", "😂", "😮", "😢").forEach { emoji ->
+                            TextButton(onClick = { selected = null; vm.react(m.id, emoji) }) { Text(emoji, style = MaterialTheme.typography.titleLarge) }
+                        }
+                    }
+                    if (m.mine || vm.session?.role == "admin") {
+                        TextButton(onClick = { selected = null; vm.deleteMessage(m.id) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Delete message", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { selected = null }) { Text("Close") } }
+        )
+    }
+    selectedImage?.let { m ->
+        Dialog(onDismissRequest = { selectedImage = null }) {
+            Surface(color = Color.Black, modifier = Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current).data(BuildConfig.BASE_URL.trimEnd('/') + m.fileUrl).addHeader("Authorization", "Bearer ${vm.session?.token ?: ""}").crossfade(true).build(),
+                        contentDescription = "Full photo",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth().padding(12.dp)
+                    )
+                    IconButton(onClick = { selectedImage = null }, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).background(Color.Black.copy(alpha = .45f), CircleShape)) { Icon(Icons.Default.Close, "Close", tint = Color.White) }
+                }
+            }
+        }
+    }
+}
