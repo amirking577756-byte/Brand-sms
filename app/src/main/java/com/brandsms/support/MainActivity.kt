@@ -3,6 +3,7 @@ package com.brandsms.support
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -91,7 +92,7 @@ private object MimeTypes {
         "jpg", "jpeg" -> "image/jpeg"
         "png" -> "image/png"
         "gif" -> "image/gif"
-        else -> "application/octet-stream"
+        else -> ""
     }
 }
 
@@ -110,12 +111,20 @@ class AppVm:ViewModel(){
 			 val original=(m.fileName ?: "shared_file").replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "shared_file" }
 			 val out=File(c.cacheDir, "${m.id}_$original")
 			r.body?.byteStream()?.use{input->FileOutputStream(out).use{output->input.copyTo(output)}} ?: return@launch
-			 val mime=(m.fileMime?.takeIf{it.isNotBlank()} ?: MimeTypes.fromName(original))
+			 val inferred=MimeTypes.fromName(original)
+			 val mime=if(inferred.isNotBlank()) inferred else (m.fileMime?.takeIf{it.isNotBlank()} ?: "*/*")
 			 val uri=FileProvider.getUriForFile(c,"com.brandsms.support.fileprovider",out)
 			 val view=Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime)
 				.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
 			 view.clipData=ClipData.newRawUri("shared_file",uri)
-			 c.startActivity(Intent.createChooser(view,"Open with").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+			 try {
+				 c.startActivity(Intent.createChooser(view,"Open with").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+			 } catch(_:ActivityNotFoundException) {
+				 val share=Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM,uri)
+					.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+				 share.clipData=ClipData.newRawUri("shared_file",uri)
+				 c.startActivity(Intent.createChooser(share,"Open or share with").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+			 }
 		 } catch(_:Exception) {}
 	 }
 	 var session by mutableStateOf<Session?>(null); private set; var error by mutableStateOf<String?>(null); private set; var busy by mutableStateOf(false); private set
