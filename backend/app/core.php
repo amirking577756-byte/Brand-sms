@@ -85,6 +85,11 @@ function db(): PDO {
         if (!in_array('avatar_mime', $cols, true)) $pdo->exec('ALTER TABLE users ADD COLUMN avatar_mime TEXT');
         $pdo->exec('PRAGMA user_version = 6');
     }
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() < 7) {
+        $pdo->exec('CREATE TABLE IF NOT EXISTS live_updates(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL DEFAULT \'\', updated_at INTEGER NOT NULL DEFAULT 0)');
+        $pdo->exec("INSERT OR IGNORE INTO live_updates(id,body,updated_at) VALUES(1,'',0)");
+        $pdo->exec('PRAGMA user_version = 7');
+    }
     return $pdo;
 }
 

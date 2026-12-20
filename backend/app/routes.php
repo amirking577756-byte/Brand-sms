@@ -60,7 +60,7 @@ case 'POST me/password': {
 /* =================== BROADCAST =================== */
 case 'GET broadcasts': {
     auth(['user', 'agent', 'admin']);
-    $list = rows('SELECT id,body,created_at FROM broadcasts WHERE active=1 AND created_at>? ORDER BY id DESC LIMIT 100');
+    $list = rows('SELECT id,body,created_at FROM broadcasts WHERE active=1 ORDER BY id DESC LIMIT 100');
     ok(['broadcasts' => array_map(fn($b) => ['id'=>(int)$b['id'], 'text'=>(string)$b['body'], 'time'=>(int)$b['created_at']], $list)]);
 }
 case 'POST me/avatar': {
@@ -81,8 +81,8 @@ case 'GET avatar': {
 
 
 case 'GET broadcast/latest': {
-    auth(['user', 'agent']);
-    $b = row('SELECT id,body,created_at FROM broadcasts WHERE active=1 AND created_at>? ORDER BY id DESC LIMIT 1', [time()-86400]);
+    auth(['user', 'agent', 'admin']);
+    $b = row('SELECT id,body,created_at FROM broadcasts WHERE active=1 ORDER BY id DESC LIMIT 1');
     if ($b) $b['text'] = $b['body'];
     ok(['broadcast' => $b ? ['id'=>(int)$b['id'], 'text'=>(string)$b['body'], 'time'=>(int)$b['created_at']] : null]);
 }
@@ -95,6 +95,19 @@ case 'POST admin/broadcast': {
     $id = (int)db()->lastInsertId();
     push_to_all('Brand SMS Support', $text, ['type'=>'broadcast', 'broadcast_id'=>(string)$id]);
     ok(['broadcast'=>['id'=>$id, 'text'=>$text, 'time'=>$now]]);
+}
+case 'GET live-update/latest': {
+    auth(['user', 'agent', 'admin']);
+    $b = row('SELECT body,updated_at FROM live_updates WHERE id=1');
+    ok(['live_update' => $b && trim((string)$b['body']) !== '' ? ['text'=>(string)$b['body'], 'time'=>(int)$b['updated_at']] : null]);
+}
+case 'POST admin/live-update': {
+    auth(['admin']);
+    $text = str_in('text', 500);
+    if ($text === '') fail('Live update is empty', 422, 'empty');
+    $now = time();
+    q('INSERT INTO live_updates(id,body,updated_at) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at', [$text, $now]);
+    ok(['live_update'=>['text'=>$text,'time'=>$now]]);
 }
 
 /* =================== USER CHAT =================== */
@@ -134,7 +147,7 @@ case 'POST messages/delete': {
     $m = $id ? row('SELECT * FROM messages WHERE id=? AND sender_role=? AND sender_id=?', [$id, 'user', $u['id']]) : null;
     if (!$m) fail('Message not found', 404, 'not_found');
     log_message_delete($m);
-    q('DELETE FROM messages WHERE id=?', [$id]); ok();
+    q('DELETE FROM reactions WHERE message_id=?', [$id]); q('DELETE FROM messages WHERE id=?', [$id]); ok();
 }
 case 'POST messages/reaction': {
     $u = auth(['user']); $id = (int)$arg; $emoji = mb_substr(str_in('reaction', 12), 0, 12);
@@ -228,7 +241,7 @@ case 'POST staff/message/delete': {
     if ($m && $a['role'] !== 'admin' && $m['sender_role'] !== 'agent') $m = null;
     if (!$m) fail('Message not found', 404, 'not_found');
     log_message_delete($m);
-    q('DELETE FROM messages WHERE id=?', [$id]); ok();
+    q('DELETE FROM reactions WHERE message_id=?', [$id]); q('DELETE FROM messages WHERE id=?', [$id]); ok();
 }
 case 'POST staff/message/reaction': {
     $a = auth(['agent', 'admin']); $id = (int)$arg; $emoji = mb_substr(str_in('reaction', 12), 0, 12);
