@@ -79,6 +79,12 @@ function db(): PDO {
         $pdo->exec('CREATE TABLE IF NOT EXISTS broadcasts(id INTEGER PRIMARY KEY, body TEXT NOT NULL, created_at INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1)');
         $pdo->exec('PRAGMA user_version = 5');
     }
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() < 6) {
+        $cols = $pdo->query('PRAGMA table_info(users)')->fetchAll(PDO::FETCH_COLUMN, 1);
+        if (!in_array('avatar_file', $cols, true)) $pdo->exec('ALTER TABLE users ADD COLUMN avatar_file TEXT');
+        if (!in_array('avatar_mime', $cols, true)) $pdo->exec('ALTER TABLE users ADD COLUMN avatar_mime TEXT');
+        $pdo->exec('PRAGMA user_version = 6');
+    }
     return $pdo;
 }
 

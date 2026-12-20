@@ -39,7 +39,7 @@ case 'POST auth/logout': {
 }
 case 'GET me': {
     $u = auth();
-    ok(['user' => ['id' => (int)$u['id'], 'name' => $u['name'], 'phone' => $u['phone'], 'role' => $u['role']]]);
+    ok(['user' => ['id' => (int)$u['id'], 'name' => $u['name'], 'phone' => $u['phone'], 'role' => $u['role'], 'avatar_url' => $u['avatar_file'] ? '/api/avatar/' . (int)$u['id'] : null]]);
 }
 case 'POST me/fcm': {
     $u = auth();
@@ -58,6 +58,28 @@ case 'POST me/password': {
 }
 
 /* =================== BROADCAST =================== */
+case 'GET broadcasts': {
+    auth(['user', 'agent', 'admin']);
+    $list = rows('SELECT id,body,created_at FROM broadcasts WHERE active=1 ORDER BY id DESC LIMIT 100');
+    ok(['broadcasts' => array_map(fn($b) => ['id'=>(int)$b['id'], 'text'=>(string)$b['body'], 'time'=>(int)$b['created_at']], $list)]);
+}
+case 'POST me/avatar': {
+    $u = auth();
+    $img = save_attachment();
+    if (!$img || !str_starts_with((string)$img['mime'], 'image/')) { if ($img && is_file(DATA . '/uploads/' . basename($img['file']))) @unlink(DATA . '/uploads/' . basename($img['file'])); fail('Please select an image', 415, 'image_required'); }
+    q('UPDATE users SET avatar_file=?,avatar_mime=? WHERE id=?', [$img['file'], $img['mime'], $u['id']]);
+    ok(['avatar_url' => '/api/avatar/' . (int)$u['id']]);
+}
+case 'GET avatar': {
+    $u = auth();
+    $x = row('SELECT avatar_file,avatar_mime FROM users WHERE id=?', [$arg]);
+    if (!$x || !$x['avatar_file'] || (!is_staff($u) && (int)$arg !== (int)$u['id'])) fail('Not found', 404, 'not_found');
+    $f = DATA . '/uploads/' . basename($x['avatar_file']);
+    if (!is_file($f)) fail('Not found', 404, 'not_found');
+    header_remove('Content-Type'); header('Content-Type: ' . ($x['avatar_mime'] ?: 'image/jpeg')); header('Cache-Control: private, max-age=3600'); header('Content-Length: ' . filesize($f)); readfile($f); exit;
+}
+
+
 case 'GET broadcast/latest': {
     auth(['user', 'agent']);
     $b = row('SELECT id,body,created_at FROM broadcasts WHERE active=1 ORDER BY id DESC LIMIT 1');

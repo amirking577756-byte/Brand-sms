@@ -159,7 +159,8 @@ class AppVm:ViewModel(){
 	 }
 	 var session by mutableStateOf<Session?>(null); private set; var error by mutableStateOf<String?>(null); private set; var busy by mutableStateOf(false); private set
  var messages by mutableStateOf(listOf<Msg>()); private set; var threads by mutableStateOf(listOf<Thread>()); private set; var users by mutableStateOf(listOf<AdminUser>()); private set; var activeThread by mutableStateOf<Thread?>(null); var draft by mutableStateOf(""); var lastId=0L
- var broadcast by mutableStateOf<BroadcastMessage?>(null); private set; var broadcastBusy by mutableStateOf(false); private set
+ var broadcast by mutableStateOf<BroadcastMessage?>(null); private set; var broadcasts by mutableStateOf(listOf<BroadcastMessage>()); private set; var broadcastBusy by mutableStateOf(false); private set
+ var avatarUrl by mutableStateOf<String?>(null); private set
  fun restore(c:Context){c.getSharedPreferences("brand_sms",0).getString("token",null)?.let{session=Session(it,c.getSharedPreferences("brand_sms",0).getString("name","")?:"",c.getSharedPreferences("brand_sms",0).getString("role","user")?:"user")}}
  fun login(c:Context,u:String,p:String)=viewModelScope.launch{busy=true;error=null;val r=call("/api/auth/login","POST",JSONObject().put("username",u).put("password",p).put("device","android"),null);busy=false;if(r.first){val j=JSONObject(r.second);val x=j.getJSONObject("user");val s=Session(j.getString("token"),x.optString("name",u),x.optString("role","user"));session=s;c.getSharedPreferences("brand_sms",0).edit().putString("token",s.token).putString("name",s.name).putString("role",s.role).putString("username",u).apply()}else error=r.second}
  fun logout(c:Context){session=null;messages=emptyList();c.getSharedPreferences("brand_sms",0).edit().clear().apply()}
@@ -174,6 +175,10 @@ class AppVm:ViewModel(){
  }
  fun loadUser(first:Boolean=false)=viewModelScope.launch{val s=session?:return@launch;if(first)busy=true;val q=if(first||lastId==0L)"?limit=50" else "?after_id=$lastId";val r=call("/api/messages$q","GET",null,s.token);busy=false;if(r.first)applyPayload(JSONObject(r.second),first)else if(first)error=r.second}
  fun loadThreads()=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/staff/inbox?filter=all","GET",null,s.token);if(r.first){val a=JSONObject(r.second).optJSONArray("conversations");threads=buildList{if(a!=null)for(i in 0 until a.length()){val x=a.getJSONObject(i);add(Thread(x.getInt("id"),x.optString("name"),x.optString("last_preview"),x.optInt("unread_agent")))}}}}
+ fun loadProfile()=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/me","GET",null,s.token);if(r.first){val u=JSONObject(r.second).optJSONObject("user");avatarUrl=u?.optString("avatar_url")?.takeIf{it.isNotBlank()}}}
+ fun changePassword(old:String,new:String)=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/me/password","POST",JSONObject().put("old_password",old).put("new_password",new),s.token);if(!r.first)error=r.second}
+ fun uploadAvatar(c:Context,uri:Uri)=viewModelScope.launch{val s=session?:return@launch;val tmp=File.createTempFile("avatar",".img",c.cacheDir);c.contentResolver.openInputStream(uri)?.use{input->tmp.outputStream().use{input.copyTo(it)}};val body=MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("file","avatar.jpg",tmp.asRequestBody((c.contentResolver.getType(uri) ?: "image/jpeg").toMediaType())).build();val r=callForm("/api/me/avatar",body,s.token);tmp.delete();if(r.first)loadProfile()else error=r.second}
+ fun loadBroadcasts()=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/broadcasts","GET",null,s.token);if(r.first){val a=JSONObject(r.second).optJSONArray("broadcasts");broadcasts=buildList{if(a!=null)for(i in 0 until a.length()){val b=a.getJSONObject(i);add(BroadcastMessage(b.getLong("id"),b.optString("text"),b.optLong("time")))}}}}
  fun loadBroadcast(c:Context)=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/broadcast/latest","GET",null,s.token);if(r.first){val j=JSONObject(r.second);val b=j.optJSONObject("broadcast");val seen=c.getSharedPreferences("brand_sms",0).getLong("dismissed_broadcast",0L);broadcast=if(b!=null&&b.optLong("id")>seen)BroadcastMessage(b.getLong("id"),b.optString("text"),b.optLong("time"))else null}}
  fun dismissBroadcast(c:Context){broadcast?.let{c.getSharedPreferences("brand_sms",0).edit().putLong("dismissed_broadcast",it.id).apply()};broadcast=null}
  fun sendBroadcast(text:String)=viewModelScope.launch{val s=session?:return@launch;broadcastBusy=true;val r=call("/api/admin/broadcast","POST",JSONObject().put("text",text),s.token);broadcastBusy=false;if(!r.first)error=r.second}
@@ -224,45 +229,75 @@ class AppVm:ViewModel(){
 
 @Composable private fun UserChat(vm:AppVm,c:Context){
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){it?.let{vm.sendFile(c,it)}}
-    LaunchedEffect(Unit){vm.loadUser(true);vm.loadBroadcast(c);vm.start()}
-    ChatLayout(vm,c,"Support team","We usually reply quickly",{vm.logout(c)},{picker.launch(arrayOf("*/*"))})
+    LaunchedEffect(Unit){vm.loadUser(true);vm.loadProfile();vm.loadBroadcast(c);vm.loadBroadcasts();vm.start()}
+    var tab by remember { mutableStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) {
+            when(tab) {
+                0 -> ChatLayout(vm,c,"Support team","We usually reply quickly",{vm.logout(c)},{picker.launch(arrayOf("*/*"))})
+                1 -> UpdatesScreen(vm)
+                else -> SettingsScreen(vm,c,false,{vm.logout(c)})
+            }
+        }
+        MainNav(tab,{tab=it},false,vm.broadcasts.size)
+    }
     vm.broadcast?.let { BroadcastDialog(it, { vm.dismissBroadcast(c) }) }
 }
 
-@Composable
-private fun AdminHome(vm: AppVm, c: Context) {
+@Composable private fun AdminHome(vm: AppVm, c: Context) {
+    LaunchedEffect(Unit) { vm.loadThreads(); vm.loadUsers(); vm.loadProfile(); vm.loadBroadcasts(); vm.start() }
     var tab by remember { mutableStateOf(0) }
-    var inboxQuery by remember { mutableStateOf("") }
-    val filteredThreads = vm.threads.filter { inboxQuery.isBlank() || it.name.contains(inboxQuery, true) || it.preview.contains(inboxQuery, true) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { vm.sendFile(c, it) } }
-    LaunchedEffect(Unit) { vm.loadThreads(); vm.loadUsers(); vm.start() }
-    Column(modifier = Modifier.fillMaxSize()) {
-        Header("Admin workspace", "Manage support from the app") { vm.logout(c) }
-        TabRow(selectedTabIndex = tab) {
-            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Inbox") })
-            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Users") })
-        }
-        if (tab == 0) {
-            if (vm.activeThread == null) {
-                BroadcastPanel(vm)
-                OutlinedTextField(inboxQuery, { inboxQuery = it }, singleLine = true, leadingIcon = { Icon(Icons.Default.Search, "Search inbox", tint = Blue) }, placeholder = { Text("Search users by name") }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), shape = RoundedCornerShape(15.dp))
-                LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-                    items(filteredThreads) { t ->
-                        Card(onClick = { vm.openThread(t) }, modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-                            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(44.dp).clip(CircleShape).background(Mint), contentAlignment = Alignment.Center) { Text(t.name.take(1).uppercase(), fontWeight = FontWeight.Bold, color = Color.White) }
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) { Text(t.name, fontWeight = FontWeight.Bold); Text(t.preview.ifBlank { "No messages yet" }, style = MaterialTheme.typography.bodySmall, color = Color(0xFF687790)) }
-                                if (t.unread > 0) Badge { Text(t.unread.toString()) }
-                            }
-                        }
-                    }
-                }
-            } else {
-                ChatLayout(vm, c, vm.activeThread!!.name, "Customer chat", { vm.activeThread = null }, { picker.launch(arrayOf("*/*")) })
-            }
-        } else UserManager(vm)
+    Column(Modifier.fillMaxSize()) {
+        Header(if(tab==0) "Admin chats" else if(tab==1) "Updates" else "Admin settings", "Brand SMS Support") { vm.logout(c) }
+        Box(Modifier.weight(1f)) { when(tab) { 0 -> AdminInbox(vm,c); 1 -> UpdatesScreen(vm); else -> SettingsScreen(vm,c,true,{vm.logout(c)}) } }
+        MainNav(tab,{tab=it},true,vm.broadcasts.size)
     }
+}
+
+@Composable private fun MainNav(tab:Int,onTab:(Int)->Unit,isAdmin:Boolean,updates:Int) {
+    NavigationBar(containerColor=Color.White) {
+        NavigationBarItem(selected=tab==0,onClick={onTab(0)},icon={Icon(Icons.Default.Chat,null)},label={Text("Chats")})
+        NavigationBarItem(selected=tab==1,onClick={onTab(1)},icon={BadgedBox(badge={if(updates>0)Badge{Text(updates.coerceAtMost(99).toString())}}){Icon(Icons.Default.Campaign,null)}},label={Text("Updates")})
+        NavigationBarItem(selected=tab==2,onClick={onTab(2)},icon={Icon(Icons.Default.Settings,null)},label={Text("Settings")})
+    }
+}
+
+@Composable private fun AdminInbox(vm:AppVm,c:Context) {
+    var inboxQuery by remember { mutableStateOf("") }
+    val filteredThreads=vm.threads.filter{inboxQuery.isBlank()||it.name.contains(inboxQuery,true)||it.preview.contains(inboxQuery,true)}
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){it?.let{vm.sendFile(c,it)}}
+    if(vm.activeThread==null){
+        Column(Modifier.fillMaxSize()) {
+            BroadcastPanel(vm)
+            OutlinedTextField(inboxQuery,{inboxQuery=it},singleLine=true,leadingIcon={Icon(Icons.Default.Search,"Search inbox",tint=Blue)},placeholder={Text("Search chats")},modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),shape=RoundedCornerShape(15.dp))
+            LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(horizontal=12.dp,vertical=4.dp)){items(filteredThreads){t->
+                Card(onClick={vm.openThread(t)},modifier=Modifier.fillMaxWidth().padding(vertical=5.dp)){Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(44.dp).clip(CircleShape).background(Mint),contentAlignment=Alignment.Center){Text(t.name.take(1).uppercase(),fontWeight=FontWeight.Bold,color=Color.White)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text(t.name,fontWeight=FontWeight.Bold);Text(t.preview.ifBlank{"No messages yet"},style=MaterialTheme.typography.bodySmall,color=Color(0xFF687790))};if(t.unread>0)Badge{Text(t.unread.toString())}}}
+            }}
+        }
+    } else ChatLayout(vm,c,vm.activeThread!!.name,"Customer chat",{vm.activeThread=null},{picker.launch(arrayOf("*/*"))})
+}
+
+@Composable private fun UpdatesScreen(vm:AppVm) {
+    Column(Modifier.fillMaxSize().padding(horizontal=16.dp)) {
+        Text("Updates",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,color=Navy,modifier=Modifier.padding(top=18.dp))
+        Text("Broadcast announcements",color=Color(0xFF687790),modifier=Modifier.padding(top=3.dp,bottom=10.dp))
+        if(vm.broadcasts.isEmpty()) Text("No updates yet",color=Color(0xFF687790),modifier=Modifier.padding(top=24.dp))
+        else LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=16.dp)){items(vm.broadcasts,key={it.id}){b->Card(Modifier.fillMaxWidth().padding(vertical=5.dp),shape=RoundedCornerShape(16.dp)){Column(Modifier.padding(15.dp)){Row(verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Campaign,null,tint=Blue);Spacer(Modifier.width(8.dp));Text("Brand SMS Support",fontWeight=FontWeight.Bold,color=Navy);Spacer(Modifier.weight(1f));Text(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(java.util.Date(b.time*1000)),style=MaterialTheme.typography.labelSmall,color=Color(0xFF687790))};Text(b.text,modifier=Modifier.padding(top=10.dp),color=Navy)}}}}
+    }
+}
+
+@Composable private fun SettingsScreen(vm:AppVm,c:Context,isAdmin:Boolean,onLogout:()->Unit) {
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){it?.let{vm.uploadAvatar(c,it)}}
+    var showPassword by remember{mutableStateOf(false)}
+    var old by remember{mutableStateOf("")};var newPass by remember{mutableStateOf("")}
+    Column(Modifier.fillMaxSize().padding(16.dp)){
+        Text("Settings",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,color=Navy)
+        Card(Modifier.fillMaxWidth().padding(top=12.dp),shape=RoundedCornerShape(18.dp)){Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){if(vm.avatarUrl!=null)AsyncImage(model=ImageRequest.Builder(LocalContext.current).data(BuildConfig.BASE_URL.trimEnd('/')+vm.avatarUrl).addHeader("Authorization","Bearer ${vm.session?.token?:""}").build(),contentDescription="Profile photo",modifier=Modifier.size(64.dp).clip(CircleShape),contentScale=ContentScale.Crop)else Box(Modifier.size(64.dp).clip(CircleShape).background(Blue),contentAlignment=Alignment.Center){Icon(Icons.Default.Person,null,tint=Color.White,modifier=Modifier.size(34.dp))};Spacer(Modifier.width(14.dp));Column(Modifier.weight(1f)){Text(vm.session?.name?:"Account",fontWeight=FontWeight.Bold,color=Navy);Text(vm.session?.role?.replaceFirstChar{it.uppercase()}?:"User",color=Color(0xFF687790))};TextButton(onClick={picker.launch(arrayOf("image/*"))}){Text("Change photo")}}}
+        OutlinedButton(onClick={showPassword=true},modifier=Modifier.fillMaxWidth().padding(top=12.dp)){Icon(Icons.Default.Lock,null);Spacer(Modifier.width(8.dp));Text("Change password")}
+        if(isAdmin){Text("Admin controls",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,color=Navy,modifier=Modifier.padding(top=22.dp));UserManager(vm)}
+        Spacer(Modifier.height(12.dp));Button(onClick=onLogout,modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFE85D75))){Icon(Icons.Default.Logout,null);Spacer(Modifier.width(8.dp));Text("Log out")}
+    }
+    if(showPassword)AlertDialog(onDismissRequest={showPassword=false},title={Text("Change password")},text={Column{OutlinedTextField(old,{old=it},label={Text("Current password")},visualTransformation=PasswordVisualTransformation(),singleLine=true);OutlinedTextField(newPass,{newPass=it},label={Text("New password (8+ characters)")},visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.padding(top=8.dp))}},confirmButton={TextButton(onClick={vm.changePassword(old,newPass);old="";newPass="";showPassword=false},enabled=old.isNotBlank()&&newPass.length>=8){Text("Save")}},dismissButton={TextButton(onClick={showPassword=false}){Text("Cancel")}})
 }
 
 @Composable
