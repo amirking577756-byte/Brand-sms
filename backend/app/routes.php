@@ -60,7 +60,7 @@ case 'POST me/password': {
 /* =================== BROADCAST =================== */
 case 'GET broadcasts': {
     auth(['user', 'agent', 'admin']);
-    $list = rows('SELECT id,body,created_at FROM broadcasts WHERE active=1 ORDER BY id DESC LIMIT 100');
+    $list = rows('SELECT id,body,created_at FROM broadcasts WHERE active=1 AND created_at>? ORDER BY id DESC LIMIT 100');
     ok(['broadcasts' => array_map(fn($b) => ['id'=>(int)$b['id'], 'text'=>(string)$b['body'], 'time'=>(int)$b['created_at']], $list)]);
 }
 case 'POST me/avatar': {
@@ -82,7 +82,7 @@ case 'GET avatar': {
 
 case 'GET broadcast/latest': {
     auth(['user', 'agent']);
-    $b = row('SELECT id,body,created_at FROM broadcasts WHERE active=1 ORDER BY id DESC LIMIT 1');
+    $b = row('SELECT id,body,created_at FROM broadcasts WHERE active=1 AND created_at>? ORDER BY id DESC LIMIT 1', [time()-86400]);
     if ($b) $b['text'] = $b['body'];
     ok(['broadcast' => $b ? ['id'=>(int)$b['id'], 'text'=>(string)$b['body'], 'time'=>(int)$b['created_at']] : null]);
 }
@@ -105,12 +105,12 @@ case 'GET messages': {
     $before = (int)($_GET['before_id'] ?? 0);
     $limit = max(1, min(100, (int)($_GET['limit'] ?? 50)));
     if ($before > 0) {                       // older page (scroll up)
-        $r = array_reverse(rows('SELECT * FROM messages WHERE conv_id=? AND id<? ORDER BY id DESC LIMIT ?', [$c['id'], $before, $limit]));
+        $r = array_reverse(rows('SELECT * FROM messages WHERE conv_id=? AND id<? AND NOT EXISTS (SELECT 1 FROM deleted_messages d WHERE d.conv_id=messages.conv_id AND d.message_id=messages.id) ORDER BY id DESC LIMIT ?', [$c['id'], $before, $limit]));
         ok(['messages' => array_map('msg_json', $r), 'has_more' => count($r) === $limit]);
     }
     if ($after === 0 && !isset($_GET['after_id'])) {   // first load: latest page
         mark_delivered((int)$c['id'], 'user');
-        $r = array_reverse(rows('SELECT * FROM messages WHERE conv_id=? ORDER BY id DESC LIMIT ?', [$c['id'], $limit]));
+        $r = array_reverse(rows('SELECT * FROM messages WHERE conv_id=? AND NOT EXISTS (SELECT 1 FROM deleted_messages d WHERE d.conv_id=messages.conv_id AND d.message_id=messages.id) ORDER BY id DESC LIMIT ?', [$c['id'], $limit]));
         ok(['messages' => array_map('msg_json', $r), 'has_more' => count($r) === $limit, 'status_updates' => [], 'typing' => false,
             'conv_status' => $c['status'], 'unread' => (int)$c['unread_user'], 'server_ts' => time()]);
     }
@@ -197,12 +197,12 @@ case 'GET staff/chat': {
     $before = (int)($_GET['before_id'] ?? 0);
     $limit = max(1, min(100, (int)($_GET['limit'] ?? 50)));
     if ($before > 0) {
-        $r = array_reverse(rows('SELECT * FROM messages WHERE conv_id=? AND id<? ORDER BY id DESC LIMIT ?', [$c['id'], $before, $limit]));
+        $r = array_reverse(rows('SELECT * FROM messages WHERE conv_id=? AND id<? AND NOT EXISTS (SELECT 1 FROM deleted_messages d WHERE d.conv_id=messages.conv_id AND d.message_id=messages.id) ORDER BY id DESC LIMIT ?', [$c['id'], $before, $limit]));
         ok(['messages' => array_map('msg_json', $r), 'has_more' => count($r) === $limit]);
     }
     if (!isset($_GET['after_id'])) {
         mark_delivered((int)$c['id'], 'agent');
-        $r = array_reverse(rows('SELECT * FROM messages WHERE conv_id=? ORDER BY id DESC LIMIT ?', [$c['id'], $limit]));
+        $r = array_reverse(rows('SELECT * FROM messages WHERE conv_id=? AND NOT EXISTS (SELECT 1 FROM deleted_messages d WHERE d.conv_id=messages.conv_id AND d.message_id=messages.id) ORDER BY id DESC LIMIT ?', [$c['id'], $limit]));
         $p = ['messages' => array_map('msg_json', $r), 'has_more' => count($r) === $limit, 'status_updates' => [], 'typing' => false, 'conv_status' => $c['status'], 'server_ts' => time()];
     } else {
         $p = poll_payload($c, 'agent', $after, (int)($_GET['status_ts'] ?? 0));

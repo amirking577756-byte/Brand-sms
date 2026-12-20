@@ -23,6 +23,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -181,7 +182,7 @@ class AppVm:ViewModel(){
  fun loadBroadcasts()=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/broadcasts","GET",null,s.token);if(r.first){val a=JSONObject(r.second).optJSONArray("broadcasts");broadcasts=buildList{if(a!=null)for(i in 0 until a.length()){val b=a.getJSONObject(i);add(BroadcastMessage(b.getLong("id"),b.optString("text"),b.optLong("time")))}}}}
  fun loadBroadcast(c:Context)=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/broadcast/latest","GET",null,s.token);if(r.first){val j=JSONObject(r.second);val b=j.optJSONObject("broadcast");val seen=c.getSharedPreferences("brand_sms",0).getLong("dismissed_broadcast",0L);broadcast=if(b!=null&&b.optLong("id")>seen)BroadcastMessage(b.getLong("id"),b.optString("text"),b.optLong("time"))else null}}
  fun dismissBroadcast(c:Context){broadcast?.let{c.getSharedPreferences("brand_sms",0).edit().putLong("dismissed_broadcast",it.id).apply()};broadcast=null}
- fun sendBroadcast(text:String)=viewModelScope.launch{val s=session?:return@launch;broadcastBusy=true;val r=call("/api/admin/broadcast","POST",JSONObject().put("text",text),s.token);broadcastBusy=false;if(!r.first)error=r.second}
+ fun sendBroadcast(text:String)=viewModelScope.launch{val s=session?:return@launch;broadcastBusy=true;val r=call("/api/admin/broadcast","POST",JSONObject().put("text",text),s.token);broadcastBusy=false;if(r.first)loadBroadcasts()else error=r.second}
  fun loadUsers()=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/admin/users","GET",null,s.token);if(r.first){val a=JSONObject(r.second).optJSONArray("users");users=buildList{if(a!=null)for(i in 0 until a.length()){val x=a.getJSONObject(i);add(AdminUser(x.getInt("id"),x.optString("name"),x.optString("username")))}}}}
  fun openThread(t:Thread)=viewModelScope.launch{activeThread=t;messages=emptyList();lastId=0;val s=session?:return@launch;val r=call("/api/staff/chat/${t.id}","GET",null,s.token);if(r.first)parse(JSONObject(r.second))}
  private fun parse(j:JSONObject){lastId=0;applyPayload(j,true)}
@@ -196,7 +197,7 @@ class AppVm:ViewModel(){
  fun createUser(name:String,user:String,pass:String)=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/admin/users","POST",JSONObject().put("name",name).put("username",user).put("password",pass),s.token);if(r.first)loadUsers()else error=r.second}
  fun resetUserPassword(id:Int,pass:String)=viewModelScope.launch{val s=session?:return@launch;val r=call("/api/admin/user-password/$id","POST",JSONObject().put("password",pass),s.token);if(!r.first)error=r.second}
  fun deleteMessage(id:Long)=viewModelScope.launch{val s=session?:return@launch;val p=if(s.role=="admin"&&activeThread!=null)"/api/staff/message/$id/delete" else "/api/messages/$id/delete";val r=call(p,"POST",JSONObject(),s.token);if(r.first){messages=messages.filterNot{it.id==id}}else error=r.second}
- fun react(id:Long,emoji:String)=viewModelScope.launch{val s=session?:return@launch;val path=if(s.role=="admin")"/api/staff/message/$id/reaction" else "/api/messages/$id/reaction";call(path,"POST",JSONObject().put("reaction",emoji),s.token);if(s.role=="admin")activeThread?.let{openThread(it)}else loadUser(true)}
+ fun react(id:Long,emoji:String)=viewModelScope.launch{val s=session?:return@launch;val path=if(s.role=="admin")"/api/staff/message/$id/reaction" else "/api/messages/$id/reaction";val r=call(path,"POST",JSONObject().put("reaction",emoji),s.token);if(r.first){messages=messages.map{if(it.id==id)it.copy(reaction=emoji)else it};if(s.role=="admin")activeThread?.let{openThread(it)}else loadUser(false)}else error=r.second}
  fun start(){viewModelScope.launch{while(session!=null){if(session!!.role=="admin"){if(activeThread!=null)refreshActiveThread()else loadThreads()}else { loadUser(false); appContext?.let { loadBroadcast(it) } };delay(2500)}}}
  private suspend fun call(path:String,method:String,json:JSONObject?,token:String?):Pair<Boolean,String> = withContext(Dispatchers.IO) {
   try { val b=json?.toString()?.toRequestBody("application/json".toMediaType()); val q=Request.Builder().url(base+path).header("Authorization","Bearer ${token?:""}"); if(method=="POST") q.post(b ?: "{}".toRequestBody("application/json".toMediaType())) else q.get(); http.newCall(q.build()).execute().use { val z=it.body?.string() ?: "{}"; val j=JSONObject(z); Pair(j.optBoolean("ok",it.isSuccessful),if(j.optBoolean("ok",it.isSuccessful)) z else j.optString("message","Something went wrong")) } } catch(e:Exception) { Pair(false,"Connection problem. Please try again.") }
@@ -232,6 +233,7 @@ class AppVm:ViewModel(){
     LaunchedEffect(Unit){vm.loadUser(true);vm.loadProfile();vm.loadBroadcast(c);vm.loadBroadcasts();vm.start()}
     var tab by remember { mutableStateOf(0) }
     Column(Modifier.fillMaxSize()) {
+        LiveTicker(vm)
         Box(Modifier.weight(1f)) {
             when(tab) {
                 0 -> ChatLayout(vm,c,"Support team","We usually reply quickly",{vm.logout(c)},{picker.launch(arrayOf("*/*"))})
@@ -249,16 +251,27 @@ class AppVm:ViewModel(){
     var tab by remember { mutableStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         Header(if(tab==0) "Admin chats" else if(tab==1) "Updates" else "Admin settings", "Brand SMS Support") { vm.logout(c) }
+        LiveTicker(vm)
         Box(Modifier.weight(1f)) { when(tab) { 0 -> AdminInbox(vm,c); 1 -> UpdatesScreen(vm); else -> SettingsScreen(vm,c,true,{vm.logout(c)}) } }
         MainNav(tab,{tab=it},true,vm.broadcasts.size)
     }
 }
 
+@Composable private fun BrandNavIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, selected: Boolean) {
+    Surface(Modifier.size(if(selected) 42.dp else 34.dp),shape=RoundedCornerShape(13.dp),color=if(selected)tint.copy(alpha=.16f) else Color.Transparent){Box(contentAlignment=Alignment.Center){Icon(icon,null,tint=tint,modifier=Modifier.size(if(selected)26.dp else 23.dp))}}
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable private fun LiveTicker(vm:AppVm) {
+    val latest=vm.broadcasts.firstOrNull{it.time*1000L > System.currentTimeMillis()-86400000L} ?: return
+    Surface(Modifier.fillMaxWidth(),color=Color(0xFFEAF3FF),shadowElevation=1.dp){Row(Modifier.padding(horizontal=12.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Campaign,null,tint=Blue,modifier=Modifier.size(19.dp));Spacer(Modifier.width(8.dp));Text(latest.text,maxLines=1,modifier=Modifier.weight(1f).basicMarquee(),color=Navy,fontWeight=FontWeight.SemiBold)}}
+}
+
 @Composable private fun MainNav(tab:Int,onTab:(Int)->Unit,isAdmin:Boolean,updates:Int) {
     NavigationBar(containerColor=Color.White) {
-        NavigationBarItem(selected=tab==0,onClick={onTab(0)},icon={Icon(Icons.Default.Chat,null)},label={Text("Chats")})
-        NavigationBarItem(selected=tab==1,onClick={onTab(1)},icon={BadgedBox(badge={if(updates>0)Badge{Text(updates.coerceAtMost(99).toString())}}){Icon(Icons.Default.Campaign,null)}},label={Text("Updates")})
-        NavigationBarItem(selected=tab==2,onClick={onTab(2)},icon={Icon(Icons.Default.Settings,null)},label={Text("Settings")})
+        NavigationBarItem(selected=tab==0,onClick={onTab(0)},icon={BrandNavIcon(Icons.Default.Chat,Color(0xFF2878F0),tab==0)},label={Text("Chats")})
+        NavigationBarItem(selected=tab==1,onClick={onTab(1)},icon={BadgedBox(badge={if(updates>0)Badge{Text(updates.coerceAtMost(99).toString())}}){BrandNavIcon(Icons.Default.Campaign,Color(0xFFE48A22),tab==1)}},label={Text("Updates")})
+        NavigationBarItem(selected=tab==2,onClick={onTab(2)},icon={BrandNavIcon(Icons.Default.Settings,Color(0xFF8C55D9),tab==2)},label={Text("Settings")})
     }
 }
 
@@ -268,7 +281,6 @@ class AppVm:ViewModel(){
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){it?.let{vm.sendFile(c,it)}}
     if(vm.activeThread==null){
         Column(Modifier.fillMaxSize()) {
-            BroadcastPanel(vm)
             OutlinedTextField(inboxQuery,{inboxQuery=it},singleLine=true,leadingIcon={Icon(Icons.Default.Search,"Search inbox",tint=Blue)},placeholder={Text("Search chats")},modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),shape=RoundedCornerShape(15.dp))
             LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(horizontal=12.dp,vertical=4.dp)){items(filteredThreads){t->
                 Card(onClick={vm.openThread(t)},modifier=Modifier.fillMaxWidth().padding(vertical=5.dp)){Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(44.dp).clip(CircleShape).background(Mint),contentAlignment=Alignment.Center){Text(t.name.take(1).uppercase(),fontWeight=FontWeight.Bold,color=Color.White)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text(t.name,fontWeight=FontWeight.Bold);Text(t.preview.ifBlank{"No messages yet"},style=MaterialTheme.typography.bodySmall,color=Color(0xFF687790))};if(t.unread>0)Badge{Text(t.unread.toString())}}}
@@ -289,12 +301,16 @@ class AppVm:ViewModel(){
 @Composable private fun SettingsScreen(vm:AppVm,c:Context,isAdmin:Boolean,onLogout:()->Unit) {
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){it?.let{vm.uploadAvatar(c,it)}}
     var showPassword by remember{mutableStateOf(false)}
-    var old by remember{mutableStateOf("")};var newPass by remember{mutableStateOf("")}
+    var old by remember{mutableStateOf("")};var newPass by remember{mutableStateOf("")};var showLiveUpdate by remember{mutableStateOf(false)}
     Column(Modifier.fillMaxSize().padding(16.dp)){
         Text("Settings",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,color=Navy)
         Card(Modifier.fillMaxWidth().padding(top=12.dp),shape=RoundedCornerShape(18.dp)){Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){if(vm.avatarUrl!=null)AsyncImage(model=ImageRequest.Builder(LocalContext.current).data(BuildConfig.BASE_URL.trimEnd('/')+vm.avatarUrl).addHeader("Authorization","Bearer ${vm.session?.token?:""}").build(),contentDescription="Profile photo",modifier=Modifier.size(64.dp).clip(CircleShape),contentScale=ContentScale.Crop)else Box(Modifier.size(64.dp).clip(CircleShape).background(Blue),contentAlignment=Alignment.Center){Icon(Icons.Default.Person,null,tint=Color.White,modifier=Modifier.size(34.dp))};Spacer(Modifier.width(14.dp));Column(Modifier.weight(1f)){Text(vm.session?.name?:"Account",fontWeight=FontWeight.Bold,color=Navy);Text(vm.session?.role?.replaceFirstChar{it.uppercase()}?:"User",color=Color(0xFF687790))};TextButton(onClick={picker.launch(arrayOf("image/*"))}){Text("Change photo")}}}
         OutlinedButton(onClick={showPassword=true},modifier=Modifier.fillMaxWidth().padding(top=12.dp)){Icon(Icons.Default.Lock,null);Spacer(Modifier.width(8.dp));Text("Change password")}
-        if(isAdmin){Text("Admin controls",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,color=Navy,modifier=Modifier.padding(top=22.dp));UserManager(vm,Modifier.weight(1f).fillMaxWidth())}
+        if(isAdmin){
+            OutlinedButton(onClick={showLiveUpdate=!showLiveUpdate},modifier=Modifier.fillMaxWidth().padding(top=12.dp),shape=RoundedCornerShape(14.dp)){Icon(Icons.Default.Campaign,null,tint=Blue);Spacer(Modifier.width(8.dp));Text(if(showLiveUpdate)"Hide Live Update" else "Live Update")}
+            if(showLiveUpdate) BroadcastPanel(vm)
+            Text("Admin controls",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,color=Navy,modifier=Modifier.padding(top=22.dp));UserManager(vm,Modifier.weight(1f).fillMaxWidth())
+        }
         Spacer(Modifier.height(12.dp));Button(onClick=onLogout,modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFE85D75))){Icon(Icons.Default.Logout,null);Spacer(Modifier.width(8.dp));Text("Log out")}
     }
     if(showPassword)AlertDialog(onDismissRequest={showPassword=false},title={Text("Change password")},text={Column{OutlinedTextField(old,{old=it},label={Text("Current password")},visualTransformation=PasswordVisualTransformation(),singleLine=true);OutlinedTextField(newPass,{newPass=it},label={Text("New password (8+ characters)")},visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.padding(top=8.dp))}},confirmButton={TextButton(onClick={vm.changePassword(old,newPass);old="";newPass="";showPassword=false},enabled=old.isNotBlank()&&newPass.length>=8){Text("Save")}},dismissButton={TextButton(onClick={showPassword=false}){Text("Cancel")}})
