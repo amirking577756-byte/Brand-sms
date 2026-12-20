@@ -294,7 +294,7 @@ class AppVm:ViewModel(){
         Text("Settings",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,color=Navy)
         Card(Modifier.fillMaxWidth().padding(top=12.dp),shape=RoundedCornerShape(18.dp)){Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){if(vm.avatarUrl!=null)AsyncImage(model=ImageRequest.Builder(LocalContext.current).data(BuildConfig.BASE_URL.trimEnd('/')+vm.avatarUrl).addHeader("Authorization","Bearer ${vm.session?.token?:""}").build(),contentDescription="Profile photo",modifier=Modifier.size(64.dp).clip(CircleShape),contentScale=ContentScale.Crop)else Box(Modifier.size(64.dp).clip(CircleShape).background(Blue),contentAlignment=Alignment.Center){Icon(Icons.Default.Person,null,tint=Color.White,modifier=Modifier.size(34.dp))};Spacer(Modifier.width(14.dp));Column(Modifier.weight(1f)){Text(vm.session?.name?:"Account",fontWeight=FontWeight.Bold,color=Navy);Text(vm.session?.role?.replaceFirstChar{it.uppercase()}?:"User",color=Color(0xFF687790))};TextButton(onClick={picker.launch(arrayOf("image/*"))}){Text("Change photo")}}}
         OutlinedButton(onClick={showPassword=true},modifier=Modifier.fillMaxWidth().padding(top=12.dp)){Icon(Icons.Default.Lock,null);Spacer(Modifier.width(8.dp));Text("Change password")}
-        if(isAdmin){Text("Admin controls",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,color=Navy,modifier=Modifier.padding(top=22.dp));UserManager(vm)}
+        if(isAdmin){Text("Admin controls",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,color=Navy,modifier=Modifier.padding(top=22.dp));UserManager(vm,Modifier.weight(1f).fillMaxWidth())}
         Spacer(Modifier.height(12.dp));Button(onClick=onLogout,modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFE85D75))){Icon(Icons.Default.Logout,null);Spacer(Modifier.width(8.dp));Text("Log out")}
     }
     if(showPassword)AlertDialog(onDismissRequest={showPassword=false},title={Text("Change password")},text={Column{OutlinedTextField(old,{old=it},label={Text("Current password")},visualTransformation=PasswordVisualTransformation(),singleLine=true);OutlinedTextField(newPass,{newPass=it},label={Text("New password (8+ characters)")},visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.padding(top=8.dp))}},confirmButton={TextButton(onClick={vm.changePassword(old,newPass);old="";newPass="";showPassword=false},enabled=old.isNotBlank()&&newPass.length>=8){Text("Save")}},dismissButton={TextButton(onClick={showPassword=false}){Text("Cancel")}})
@@ -324,7 +324,7 @@ private fun BroadcastDialog(b: BroadcastMessage, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun UserManager(vm: AppVm) {
+private fun UserManager(vm: AppVm, modifier: Modifier = Modifier) {
     var name by remember { mutableStateOf("") }
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
@@ -332,33 +332,44 @@ private fun UserManager(vm: AppVm) {
     var resetPass by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
     val filteredUsers = vm.users.filter { query.isBlank() || it.name.contains(query, true) || it.username.contains(query, true) }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("App users", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Navy)
-        Text("Create accounts and reset passwords securely", color = Color(0xFF6B7890))
-        OutlinedTextField(query,{query=it},singleLine=true,leadingIcon={Icon(Icons.Default.Search,"Search users",tint=Blue)},placeholder={Text("Search by name or username")},modifier=Modifier.fillMaxWidth().padding(top=12.dp),shape=RoundedCornerShape(15.dp))
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 12.dp)) {
-            items(filteredUsers, key = { it.id }) { u ->
-                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Column(Modifier.padding(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Person, null, tint = Blue)
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) { Text(u.name, fontWeight = FontWeight.SemiBold); Text("@${u.username}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF6B7890)) }
-                            TextButton(onClick = { resetId = if (resetId == u.id) null else u.id; resetPass = "" }) { Text(if (resetId == u.id) "Cancel" else "Reset password") }
-                        }
-                        if (resetId == u.id) {
-                            OutlinedTextField(resetPass, { resetPass = it }, label = { Text("New password (8+ characters)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-                            Button(onClick = { vm.resetUserPassword(u.id, resetPass); resetPass = ""; resetId = null }, enabled = resetPass.length >= 8, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Save new password") }
-                        }
+    LazyColumn(modifier.padding(top = 8.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(Modifier.size(40.dp), shape = RoundedCornerShape(12.dp), color = Blue.copy(alpha = .12f)) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Group, null, tint = Blue) } }
+                Spacer(Modifier.width(10.dp))
+                Column { Text("App users", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Navy); Text("Create, search and reset accounts", color = Color(0xFF6B7890)) }
+            }
+        }
+        item {
+            OutlinedTextField(query,{query=it},singleLine=true,leadingIcon={Icon(Icons.Default.Search,"Search users",tint=Blue)},placeholder={Text("Search by name or username")},modifier=Modifier.fillMaxWidth().padding(top=12.dp),shape=RoundedCornerShape(15.dp))
+        }
+        items(filteredUsers, key = { it.id }) { u ->
+            Card(Modifier.fillMaxWidth().padding(top = 8.dp), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(15.dp)) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(Modifier.size(38.dp), shape = CircleShape, color = Mint.copy(alpha = .18f)) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Person, null, tint = Mint) } }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) { Text(u.name, fontWeight = FontWeight.SemiBold, color = Navy); Text("@${u.username}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF6B7890)) }
+                        TextButton(onClick = { resetId = if (resetId == u.id) null else u.id; resetPass = "" }) { Text(if (resetId == u.id) "Cancel" else "Reset") }
+                    }
+                    if (resetId == u.id) {
+                        OutlinedTextField(resetPass, { resetPass = it }, label = { Text("New password (8+ characters)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                        Button(onClick = { vm.resetUserPassword(u.id, resetPass); resetPass = ""; resetId = null }, enabled = resetPass.length >= 8, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(12.dp)) { Text("Save new password") }
                     }
                 }
             }
         }
-        HorizontalDivider()
-        OutlinedTextField(name, { name = it }, label = { Text("Full name") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-        OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-        OutlinedTextField(pass, { pass = it }, label = { Text("Password (8+ characters)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-        Button(onClick = { vm.createUser(name, user, pass); name = ""; user = ""; pass = "" }, enabled = name.isNotBlank() && user.length >= 3 && pass.length >= 8, modifier = Modifier.fillMaxWidth().padding(top = 10.dp), shape = RoundedCornerShape(13.dp)) { Text("Create user") }
+        item {
+            Card(Modifier.fillMaxWidth().padding(top = 14.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF3FF)), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.PersonAdd, null, tint = Blue); Spacer(Modifier.width(8.dp)); Text("Create new user", fontWeight = FontWeight.Bold, color = Navy) }
+                    OutlinedTextField(name, { name = it }, label = { Text("Full name") }, leadingIcon = { Icon(Icons.Default.Badge, null, tint = Blue) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                    OutlinedTextField(user, { user = it }, label = { Text("Username") }, leadingIcon = { Icon(Icons.Default.AccountCircle, null, tint = Blue) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                    OutlinedTextField(pass, { pass = it }, label = { Text("Password (8+ characters)") }, leadingIcon = { Icon(Icons.Default.Lock, null, tint = Blue) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                    Button(onClick = { vm.createUser(name, user, pass); name = ""; user = ""; pass = "" }, enabled = name.isNotBlank() && user.length >= 3 && pass.length >= 8, modifier = Modifier.fillMaxWidth().padding(top = 10.dp), shape = RoundedCornerShape(13.dp)) { Icon(Icons.Default.PersonAdd, null); Spacer(Modifier.width(6.dp)); Text("Create user") }
+                }
+            }
+        }
     }
 }
 
